@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { DocumentSummary, StructureMode } from "./contracts";
 
 /**
- * Tree or Raw for each document with a tree view (ADR-0027).
+ * Tree or Raw for each document with a tree view (ADR-0027). For a binary
+ * property list, "raw" is its other view, Hex.
  *
  * The mode shown is a temporary Raw reveal when one is active, else the
  * user's explicit choice, else the language's default. Only explicit choices
@@ -14,7 +15,7 @@ export function structureModeOf(
   revealed: Readonly<Record<string, true>>,
 ): StructureMode | null {
   const structure = document?.capabilities?.structure;
-  if (!document || !structure || document.binaryFormat) return null;
+  if (!document || !structure) return null;
   if (revealed[document.documentId]) return "raw";
   return chosen[document.documentId] ?? structure.defaultMode;
 }

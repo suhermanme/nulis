@@ -1,5 +1,6 @@
 import {
   type ClipboardEvent,
+  type ReactNode,
   type KeyboardEvent,
   type UIEvent,
   useCallback,
@@ -30,6 +31,10 @@ interface HexViewportProps {
   onDocumentChange(document: DocumentSummary): void;
   onStatus(message: string): void;
   viewId?: string;
+  /** Opens at this byte, with the caret on it (Show in Hex). */
+  revealOffset?: string;
+  /** The Tree | Hex switch, for a binary property list. */
+  modeSwitch?: ReactNode;
 }
 
 function messageFor(error: unknown, fallback: string): string {
@@ -60,6 +65,8 @@ export function HexViewport({
   onDocumentChange,
   onStatus,
   viewId = "primary",
+  revealOffset,
+  modeSwitch,
 }: HexViewportProps) {
   const [snapshot, setSnapshot] = useState<HexViewportSnapshot | null>(null);
   const [pageStart, setPageStart] = useState("0");
@@ -91,9 +98,14 @@ export function HexViewport({
     return next;
   }, [document.documentId]);
 
+  // The byte to open at, read once: later reveals of the same document remount the view.
+  const firstOffset = useRef(revealOffset);
   useEffect(() => {
     setPageHistory([]);
-    void load("0", true).catch((error: unknown) => {
+    const start = firstOffset.current;
+    // The page holding the byte, from the start of its row.
+    const page = start && /^\d+$/.test(start) ? (BigInt(start) / BigInt(BYTES_PER_ROW) * BigInt(BYTES_PER_ROW)).toString() : "0";
+    void load(page, true).catch((error: unknown) => {
       onStatus(messageFor(error, "Could not load hexadecimal viewport"));
     });
   }, [document.documentId, load, onStatus]);
@@ -398,6 +410,7 @@ export function HexViewport({
   return (
     <div className="hex-stage">
       <div className="hex-toolbar">
+        {modeSwitch}
         <span>BYTES</span>
         <button type="button" aria-pressed={activeColumn === "hex"} onClick={() => setActiveColumn("hex")}>Hex</button>
         <button type="button" aria-pressed={activeColumn === "ascii"} onClick={() => setActiveColumn("ascii")}>ASCII</button>

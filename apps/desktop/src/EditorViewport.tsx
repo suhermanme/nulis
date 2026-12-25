@@ -48,6 +48,7 @@ import type {
   DocumentProblem,
   RemoteImagePolicy,
   SuggestSettings,
+  StructureKind,
   StructureMode,
 } from "./contracts";
 import { DEFAULT_SUGGEST_SETTINGS } from "./contracts";
@@ -239,6 +240,8 @@ interface EditorViewportProps {
   onToggleHexMode?(): void;
   /** Tree or Raw, for a document with a tree view; the switch shows only then. */
   structureMode?: StructureMode;
+  /** Which tree the switch is for (a binary property list's other view is Hex). */
+  structureKind?: StructureKind;
   onChooseStructureMode?(mode: StructureMode): void;
   /** Copies the document's path (or name) to the clipboard. */
   onCopyPath?(): void;
@@ -294,6 +297,7 @@ export function EditorViewport({
   onToggleReadOnly,
   onToggleHexMode,
   structureMode,
+  structureKind,
   onChooseStructureMode,
   onCopyPath,
   onOpenFind,
@@ -2311,7 +2315,7 @@ export function EditorViewport({
         <IconButton icon="close" label="Close go to line" shortcut="Escape" onClick={() => setGoToOpen(false)} />
       </div> : null}
       <div className="editor-toolbar" role="toolbar" aria-label="Editor tools">
-        {structureMode && onChooseStructureMode ? <StructureModeSwitch mode={structureMode} onChoose={onChooseStructureMode} /> : null}
+        {structureMode && onChooseStructureMode ? <StructureModeSwitch mode={structureMode} kind={structureKind} onChoose={onChooseStructureMode} /> : null}
         {markdownPreview ? <div className="markdown-mode-switch" role="group" aria-label="Markdown mode">
           <IconButton icon="edit" label="Edit" tooltip="Edit Markdown source" pressed={!isMarkdownView} onClick={() => setMarkdownMode("edit")} />
           <IconButton icon="preview" label="View" tooltip="Preview formatted Markdown" pressed={isMarkdownView} onClick={() => setMarkdownMode("view")} />

@@ -119,7 +119,44 @@ use nulis_automation::{
     CURRENT_REVISION_ARGUMENT,
 };
 
-pub const IPC_PROTOCOL_VERSION: u32 = 51;
+/// Reads a binary property list's tree from untrusted bytes and every row
+/// of it (key, value and path): the `bplist` fuzz target's entry point.
+/// Returns the number of rows, or the reason there is no tree. A reason
+/// that starts with "inconsistent:" is a bug in the reader.
+///
+/// # Errors
+/// Returns why the bytes are not a binary property list Tree can show.
+#[doc(hidden)]
+pub fn read_binary_plist_tree(bytes: &[u8]) -> Result<usize, String> {
+    let index =
+        structure::StructureIndex::build_binary(bytes).map_err(
+            |unavailable| match unavailable {
+                structure::Unavailable::Problem(problem) => {
+                    format!("{} (byte {})", problem.message, problem.offset)
+                }
+                structure::Unavailable::Limit(message) => message,
+            },
+        )?;
+    let rows = index.row_count();
+    for id in 0..u32::try_from(rows).unwrap_or(u32::MAX) {
+        let row = index
+            .row_by_id(id)
+            .ok_or("inconsistent: a row is missing")?;
+        if row.start > bytes.len() || row.end > bytes.len() || row.start > row.end {
+            return Err(format!(
+                "inconsistent: row {id} names bytes outside the file"
+            ));
+        }
+        index
+            .path_text(id)
+            .ok_or("inconsistent: a row has no path")?;
+        let _ = index.full_value(id, 1 << 20);
+    }
+    let _ = index.filter("a");
+    Ok(rows)
+}
+
+pub const IPC_PROTOCOL_VERSION: u32 = 52;
 pub const PRODUCT_NAME: &str = "Nulis";
 pub const APPLICATION_ID: &str = "com.nulis.editor";
 const MAX_SCRIPT_MESSAGES: usize = 100;

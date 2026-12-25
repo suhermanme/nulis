@@ -83,7 +83,114 @@ fn many_rows() -> String {
     text
 }
 
-fn measure(name: &str, file: &str, text: &str, build: bool) {
+/// A binary property list writer for the measurement: 4-byte offsets and
+/// references, objects added in order, containers given by object number.
+#[derive(Default)]
+struct BinaryWriter {
+    bytes: Vec<u8>,
+    offsets: Vec<u32>,
+}
+
+impl BinaryWriter {
+    fn object(&mut self, encoded: &[u8]) -> u32 {
+        if self.bytes.is_empty() {
+            self.bytes.extend(b"bplist00");
+        }
+        self.offsets
+            .push(u32::try_from(self.bytes.len()).expect("small"));
+        self.bytes.extend(encoded);
+        u32::try_from(self.offsets.len() - 1).expect("few")
+    }
+    fn header(high: u8, count: usize) -> Vec<u8> {
+        if count < 15 {
+            vec![(high << 4) | u8::try_from(count).expect("small")]
+        } else {
+            let mut out = vec![(high << 4) | 0x0F, 0x12];
+            out.extend(u32::try_from(count).expect("count").to_be_bytes());
+            out
+        }
+    }
+    fn string(&mut self, text: &str) -> u32 {
+        let mut out;
+        if text.is_ascii() {
+            out = Self::header(0x5, text.len());
+            out.extend(text.as_bytes());
+        } else {
+            let units: Vec<u16> = text.encode_utf16().collect();
+            out = Self::header(0x6, units.len());
+            for unit in units {
+                out.extend(unit.to_be_bytes());
+            }
+        }
+        self.object(&out)
+    }
+    fn int(&mut self, value: u32) -> u32 {
+        let mut out = vec![0x12];
+        out.extend(value.to_be_bytes());
+        self.object(&out)
+    }
+    fn container(&mut self, high: u8, count: usize, references: &[u32]) -> u32 {
+        let mut out = Self::header(high, count);
+        for reference in references {
+            out.extend(reference.to_be_bytes());
+        }
+        self.object(&out)
+    }
+    fn finish(mut self, top: u32) -> Vec<u8> {
+        let table = self.bytes.len() as u64;
+        for offset in &self.offsets {
+            self.bytes.extend(offset.to_be_bytes());
+        }
+        self.bytes.extend([0, 0, 0, 0, 0, 0, 4, 4]);
+        self.bytes.extend((self.offsets.len() as u64).to_be_bytes());
+        self.bytes.extend(u64::from(top).to_be_bytes());
+        self.bytes.extend(table.to_be_bytes());
+        self.bytes
+    }
+}
+
+/// About 8 MiB of binary property list: an array of dictionaries like
+/// `plist()`'s, each with its own name, count and tags (about 750,000 rows).
+fn binary_plist() -> Vec<u8> {
+    let mut writer = BinaryWriter::default();
+    let keys = ["Name", "Count", "On", "Tags"].map(|key| writer.string(key));
+    let on = writer.object(&[0x09]);
+    let (a, b) = (writer.string("a"), writer.string("b"));
+    let mut items = Vec::new();
+    // Each item takes about 80 bytes with its offsets.
+    while writer.bytes.len() + writer.offsets.len() * 4 + items.len() * 4 < TARGET - 64 {
+        let item = u32::try_from(items.len()).expect("few");
+        let name = writer.string(&format!("Item {item} & more"));
+        let count = writer.int(item);
+        let tags = writer.container(0xA, 2, &[a, b]);
+        let mut references = keys.to_vec();
+        references.extend([name, count, on, tags]);
+        items.push(writer.container(0xD, 4, &references));
+    }
+    let top = writer.container(0xA, items.len(), &items);
+    writer.finish(top)
+}
+
+/// About 8 MiB in 64 long UTF-16 strings with emoji: few rows, much text.
+fn binary_plist_strings() -> Vec<u8> {
+    let mut writer = BinaryWriter::default();
+    let chunk = "caf\u{e9} \u{1f600} ".repeat(8_000);
+    let strings: Vec<u32> = (0..64).map(|_| writer.string(&chunk)).collect();
+    let top = writer.container(0xA, strings.len(), &strings);
+    writer.finish(top)
+}
+
+/// A few kilobytes that expand to 999,001 rows: 1,000 references to one
+/// array of 998 references to one string.
+fn binary_plist_shared() -> Vec<u8> {
+    let mut writer = BinaryWriter::default();
+    let leaf = writer.string("shared");
+    let inner = writer.container(0xA, 998, &[leaf; 998]);
+    let top = writer.container(0xA, 1_000, &[inner; 1_000]);
+    writer.finish(top)
+}
+
+fn measure(name: &str, file: &str, text: &[u8], build: bool) {
     let root = tempfile::tempdir().expect("root");
     let path = root.path().join(file);
     std::fs::write(&path, text).expect("write");
@@ -132,25 +239,48 @@ fn opening_tree_time_and_memory() {
     let only = std::env::var("NULIS_MEASURE").ok();
     let wanted = |case: &str| only.as_deref().is_none_or(|only| only == case);
     let folder = std::env::var_os("NULIS_MEASURE_WRITE").map(std::path::PathBuf::from);
-    let keep = |file: &str, text: &str| {
+    let keep = |file: &str, text: &[u8]| {
         if let Some(folder) = &folder {
             std::fs::write(folder.join(file), text).expect("write the generated file");
         }
     };
     if wanted("plist") {
         let text = plist();
-        keep("big.plist", &text);
-        measure("plist", "big.plist", &text, build);
+        keep("big.plist", text.as_bytes());
+        measure("plist", "big.plist", text.as_bytes(), build);
     }
     if wanted("xml") {
         let text = xml();
-        keep("big.xml", &text);
-        measure("xml", "big.xml", &text, build);
+        keep("big.xml", text.as_bytes());
+        measure("xml", "big.xml", text.as_bytes(), build);
     }
     if wanted("rows") {
         let text = many_rows();
-        keep("rows.xml", &text);
-        measure("near row limit", "rows.xml", &text, build);
+        keep("rows.xml", text.as_bytes());
+        measure("near row limit", "rows.xml", text.as_bytes(), build);
+    }
+    // Binary property lists near the size limit (M59).
+    if wanted("bplist") {
+        let bytes = binary_plist();
+        assert!(bytes.len() <= 8 * 1024 * 1024, "{} bytes", bytes.len());
+        keep("big-binary.plist", &bytes);
+        measure("binary plist", "big-binary.plist", &bytes, build);
+    }
+    if wanted("bplist-strings") {
+        let bytes = binary_plist_strings();
+        assert!(bytes.len() <= 8 * 1024 * 1024, "{} bytes", bytes.len());
+        keep("strings-binary.plist", &bytes);
+        measure(
+            "binary plist strings",
+            "strings-binary.plist",
+            &bytes,
+            build,
+        );
+    }
+    if wanted("bplist-shared") {
+        let bytes = binary_plist_shared();
+        keep("shared-binary.plist", &bytes);
+        measure("binary plist shared", "shared-binary.plist", &bytes, build);
     }
 }
 

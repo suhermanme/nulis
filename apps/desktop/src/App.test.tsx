@@ -7,6 +7,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { copiedThemeId, copiedThemeName, MAX_THEME_NAME, themeNameIsUsable } from "./SettingsWindow";
+import type { ReactNode } from "react";
 import { App } from "./App";
 import type { CustomizationDocument, ExecuteCommandRequest, WorkbenchSession } from "./contracts";
 import {
@@ -108,8 +109,9 @@ vi.mock("./EditorViewport", () => ({
 
 // Tree reads rows from the core; here it only offers the calls it makes to the workbench.
 vi.mock("./StructureView", () => ({
-  StructureView: ({ document, onChooseMode, onShowInRaw, onUnavailable, onFindNext, onDocumentChange }: {
+  StructureView: ({ document, onChooseMode, onShowInRaw, onUnavailable, onFindNext, onDocumentChange, onPlace }: {
     document: { name: string; revision: string };
+    onPlace?: (byte: string | null) => void;
     onDocumentChange?: (document: object) => void;
     onFindNext?: (previous: boolean) => void;
     onChooseMode: (mode: "tree" | "raw") => void;
@@ -119,11 +121,15 @@ vi.mock("./StructureView", () => ({
     if (document.name.startsWith("Broken")) {
       queueMicrotask(() => onUnavailable({ reason: "line 3: the dictionary is never closed", problemByte: "42" }));
     }
+    if (document.name.startsWith("Damaged")) {
+      queueMicrotask(() => onUnavailable({ reason: "object 3 contains itself, so the tree would never end", problemByte: "40" }));
+    }
     return <div>
       <div>{document.name} tree</div>
       <button type="button" onClick={() => onChooseMode("raw")}>Raw for {document.name}</button>
       <button type="button" onClick={() => onShowInRaw("17")}>Show row of {document.name} in Raw</button>
       <button type="button" onClick={() => onFindNext?.(false)}>F3 in {document.name} tree</button>
+      <button type="button" onClick={() => onPlace?.("2000")}>Select byte 2000 of {document.name}</button>
       {onDocumentChange ? <button type="button" onClick={() => onDocumentChange({ ...document, revision: String(Number(document.revision) + 1), dirty: true })}>
         Edit {document.name} in Tree
       </button> : null}
@@ -132,7 +138,9 @@ vi.mock("./StructureView", () => ({
 }));
 
 vi.mock("./HexViewport", () => ({
-  HexViewport: ({ document }: { document: { name: string } }) => <div>{document.name} hexadecimal editor</div>,
+  HexViewport: ({ document, revealOffset, modeSwitch }: { document: { name: string }; revealOffset?: string; modeSwitch?: ReactNode }) => <div>
+    {modeSwitch}<div>{document.name} hexadecimal editor{revealOffset ? ` at byte ${revealOffset}` : ""}</div>
+  </div>,
 }));
 
 // The panel owns xterm and the PTY session. These tests cover the workbench's side of
@@ -2704,7 +2712,7 @@ test("YAML Beautify asks before losing comments, and plist has Validate and Beau
   expect(tool("Minify JSON")).toBeNull();
 });
 
-test("a binary property list opens in the hexadecimal editor", async () => {
+test("a binary file without a tree opens in the hexadecimal editor", async () => {
   responses["file.new"] = [{
     documentId: "document-1", name: "Preferences.plist", byteLen: "40", revision: "0", encoding: "utf8",
     languageId: "plist", readOnly: true, binaryFormat: "binary property list",
@@ -2718,6 +2726,48 @@ test("a binary property list opens in the hexadecimal editor", async () => {
   expect(screen.getByRole("button", { name: "Show text editor" })).toBeInTheDocument();
   // No text tools for bytes.
   expect(within(screen.getByRole("toolbar", { name: "Custom toolbar" })).queryByRole("button", { name: "Validate plist" })).toBeNull();
+});
+
+/** A binary property list as the core summarizes it (M59): Tree, read-only, no text tools. */
+const binaryPlist = (name: string) => ({
+  documentId: "document-1", name, byteLen: "4096", revision: "0", encoding: "utf8",
+  languageId: "plist", readOnly: true, binaryFormat: "binary property list",
+  capabilities: { structure: { kind: "bplist", defaultMode: "tree" } },
+});
+
+test("a binary property list opens in Tree, and Hex opens at the selected row's object", async () => {
+  responses["file.new"] = [binaryPlist("Archive.plist")];
+  render(<App />);
+  await screen.findByText("Nulis 0.1.0");
+  fireEvent.click(screen.getByRole("button", { name: "New text file" }));
+  await screen.findByText("Archive.plist tree");
+  expect(screen.getByRole("status")).toHaveTextContent("Archive.plist is a binary property list: shown read-only as a tree");
+  // No text tools for bytes, and none of the text-only commands.
+  expect(within(screen.getByRole("toolbar", { name: "Custom toolbar" })).queryByRole("button", { name: "Validate plist" })).toBeNull();
+  // Show in Hex opens the bytes at the row's object.
+  fireEvent.click(screen.getByRole("button", { name: "Show row of Archive.plist in Raw" }));
+  await screen.findByText("Archive.plist hexadecimal editor at byte 17");
+  // Hex shows Tree | Hex, and Tree goes back.
+  fireEvent.click(within(screen.getByRole("group", { name: "Tree or Hex" })).getByRole("button", { name: "Tree" }));
+  await screen.findByText("Archive.plist tree");
+  // Another row is selected: the toolbar's Hex button opens there, not at the earlier object.
+  fireEvent.click(screen.getByRole("button", { name: "Select byte 2000 of Archive.plist" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show hexadecimal editor" }));
+  await screen.findByText("Archive.plist hexadecimal editor at byte 2000");
+  fireEvent.click(within(screen.getByRole("group", { name: "Tree or Hex" })).getByRole("button", { name: "Tree" }));
+  await screen.findByText("Archive.plist tree");
+  // So does the Tree's own switch.
+  fireEvent.click(screen.getByRole("button", { name: "Raw for Archive.plist" }));
+  await screen.findByText("Archive.plist hexadecimal editor at byte 2000");
+});
+
+test("a damaged binary property list opens in Hex at the problem, with the reason", async () => {
+  responses["file.new"] = [binaryPlist("Damaged.plist")];
+  render(<App />);
+  await screen.findByText("Nulis 0.1.0");
+  fireEvent.click(screen.getByRole("button", { name: "New text file" }));
+  await screen.findByText("Damaged.plist hexadecimal editor at byte 40");
+  expect(screen.getByRole("status")).toHaveTextContent("Tree is unavailable: object 3 contains itself, so the tree would never end");
 });
 
 test("an invalid document is not reformatted, and the native Tools menu follows the focused document", async () => {

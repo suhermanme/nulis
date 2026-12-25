@@ -11,6 +11,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 nulis-document = { path = "../crates/nulis-document" }
 nulis-large-file = { path = "../crates/nulis-large-file" }
+nulis-core = { path = "../crates/nulis-core" }
 nulis-language = { path = "../crates/nulis-language" }
 
 [[bin]]
@@ -26,6 +27,13 @@ members = ["."]
 [[bin]]
 name = "indent_rules"
 path = "fuzz_targets/indent_rules.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bplist"
+path = "fuzz_targets/bplist.rs"
 test = false
 doc = false
 bench = false

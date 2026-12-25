@@ -1,5 +1,6 @@
 import type { DocumentSummary, StructureMode, WorkbenchSession } from "./contracts";
 import { executeCommand } from "./ipc";
+import { restoredModes, savedViewMode } from "./documentDisplay";
 import {
   PENDING_PREFIX, documentReference, documentTab, nextPaneId, nextTabId, tabsFromSession, tabsToSession, viewCount,
   type WorkTab,
@@ -65,6 +66,11 @@ export function restoredLayout(
   /** Tree or Raw, only for documents whose mode the user chose. */
   structureModes: Record<string, StructureMode>;
 } {
+  // The precedence of viewModes and structureModes is fixed in `restoredModes`.
+  const modesOf = (document: DocumentSummary) => {
+    const reference = documentReference(document) ?? "";
+    return restoredModes(document, restored.viewModes[reference], restored.structureModes?.[reference]);
+  };
   let restoredTabs = tabsFromSession(restored, (reference) => resolved.get(reference) ?? null);
   for (const document of reopened) {
     if (viewCount(restoredTabs, document.documentId) > 0) continue;
@@ -74,13 +80,10 @@ export function restoredLayout(
   return {
     tabs: restoredTabs,
     activeTabId: restoredTabs.find((tab) => tab.id === restored.activeLayout)?.id ?? restoredTabs[0]?.id ?? null,
-    viewModes: Object.fromEntries(reopened.map((document) => [
-      document.documentId,
-      restored.viewModes[documentReference(document) ?? ""] ?? "text",
-    ])),
+    viewModes: Object.fromEntries(reopened.map((document) => [document.documentId, modesOf(document).viewMode])),
     structureModes: Object.fromEntries(reopened.flatMap((document) => {
-      const mode = restored.structureModes?.[documentReference(document) ?? ""];
-      return mode === "tree" || mode === "raw" ? [[document.documentId, mode]] : [];
+      const mode = modesOf(document).structureMode;
+      return mode ? [[document.documentId, mode]] : [];
     })),
   };
 }
@@ -115,7 +118,7 @@ export function sessionToSave({
     viewModes: Object.fromEntries(documents.flatMap((document) => {
       const reference = documentReference(document);
       return reference && stored.documents.includes(reference)
-        ? [[reference, viewModes[document.documentId] ?? "text"]] : [];
+        ? [[reference, savedViewMode(document, viewModes[document.documentId])]] : [];
     })),
   };
   // Languages chosen with View As come back on the next start.

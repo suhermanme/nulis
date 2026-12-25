@@ -1,6 +1,6 @@
 # Improvement plan 7: Tree and Raw modes for plist and XML (M56–M59)
 
-**Status:** approved with changes by the owner on 2026-12-25 (all five §6 questions answered as recommended; the eight changes are folded in below). M56 and M57 accepted (pull requests #40, merged, and #41); M58 complete on branch `feat/xml-editing-m58`, waiting for the owner's manual check.
+**Status:** approved with changes by the owner on 2026-12-25 (all five §6 questions answered as recommended; the eight changes are folded in below). M56, M57 and M58 accepted (pull requests #40, #41 and #42 merged). M59 complete on branch `feat/binary-plist-m59` and checked by the owner by hand.
 **Date:** 2026-12-25, against commit `c35b48c` (Nulis 0.6.0 plus unreleased work on `main`), branch `main`.
 **Milestone numbering:** continues `IMPROVEMENT_PLAN_6.md` (M50–M55).
 **Decision record:** ADR-0027 in `DECISIONS.md` ("The structure tree is a view; its edits are splices").

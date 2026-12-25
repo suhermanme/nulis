@@ -15,7 +15,11 @@ test("the mode is a reveal, else the explicit choice, else the default; other do
   expect(structureModeOf(xml, { feed: "tree" }, {})).toBe("tree");
   expect(structureModeOf(plist, { info: "tree" }, { info: true })).toBe("raw");
   expect(structureModeOf({ ...plist, capabilities: {} }, {}, {})).toBeNull();
-  expect(structureModeOf({ ...plist, binaryFormat: "binary property list" }, {}, {})).toBeNull();
+  // A binary property list opens in Tree (M59); its other view, "raw", is Hex. Other binary files have no tree.
+  const binary = { ...plist, binaryFormat: "binary property list", capabilities: { structure: { kind: "bplist", defaultMode: "tree" } } } as DocumentSummary;
+  expect(structureModeOf(binary, {}, {})).toBe("tree");
+  expect(structureModeOf(binary, { info: "raw" }, {})).toBe("raw");
+  expect(structureModeOf({ ...plist, binaryFormat: "compiled AppleScript", capabilities: {} }, {}, {})).toBeNull();
 });
 
 test("a request for the text waits until Tree has given way to Raw, and a reveal is not a choice", () => {

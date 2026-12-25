@@ -56,7 +56,7 @@ function remap(parent: number[], change: { insert: number } | { remove: number }
 class FakeCore {
   revision = 0;
   available = true;
-  kind: "plist" | "xml" = "plist";
+  kind: "plist" | "xml" | "bplist" = "plist";
   nodes: FakeNode[] = [];
   roots: number[] = [];
   value: Value = { kind: "array", items: [] };
@@ -244,7 +244,7 @@ class FakeCore {
       case "structure.state":
         return this.available
           ? { revision: String(this.revision), kind: this.kind, available: true, rootCount: this.roots.length, rowCount: this.nodes.length }
-          : { revision: String(this.revision), kind: "plist", available: false, reason: "line 2: expected a value", problemByte: "12", rootCount: 0, rowCount: 0 };
+          : { revision: String(this.revision), kind: this.kind, available: false, reason: "line 2: expected a value", problemByte: "12", rootCount: 0, rowCount: 0 };
       case "structure.children": {
         this.check(args.expectedRevision);
         const ids = args.parent === undefined ? this.roots : this.nodes[args.parent as number]!.children;
@@ -1345,4 +1345,63 @@ test("in XML, CDATA, mixed content, an entity, a comment and <name/> offer Show 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   }
   expect(core.edits).toEqual([]);
+});
+
+/** A binary property list as the core shows it: read-only rows, a UID and a null. */
+const ARCHIVE: Value = { kind: "node", row: { kind: "dictionary", readOnly: true }, children: [
+  { kind: "node", row: { kind: "string", key: "$archiver", value: "NSKeyedArchiver", readOnly: true }, children: [] },
+  { kind: "node", row: { kind: "uid", key: "root", value: "1", readOnly: true }, children: [] },
+  { kind: "node", row: { kind: "null", key: "nothing", readOnly: true }, children: [] },
+] };
+
+const binarySummary = (revision = "0"): DocumentSummary => ({
+  documentId: "document-1", name: "Archive.plist", byteLen: "200", revision, encoding: "utf8", languageId: "plist",
+  readOnly: true, binaryFormat: "binary property list",
+  capabilities: { structure: { kind: "bplist", defaultMode: "tree" } },
+} as DocumentSummary);
+
+test("a binary property list shows a read-only tree, with Hex as its other view", async () => {
+  core.kind = "bplist";
+  core.load(ARCHIVE, 0);
+  const onShowInRaw = vi.fn();
+  const onChooseMode = vi.fn();
+  render(<StructureView document={binarySummary()} active onStatus={vi.fn()} onChooseMode={onChooseMode}
+    onShowInRaw={onShowInRaw} onUnavailable={vi.fn()} onDocumentChange={vi.fn()} />);
+  await waitFor(() => expect(row("Root")).toBeDefined());
+  fireEvent.mouseDown(row("Root")!, { button: 0 });
+  press("ArrowRight");
+  await waitFor(() => expect(row("root")).toBeDefined());
+  // Keys head the first column, and the types a binary file adds have names.
+  expect(within(row("root")!).getByText("UID")).toBeInTheDocument();
+  expect(within(row("nothing")!).getByText("Null")).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "Tree or Hex" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Hex" }));
+  expect(onChooseMode).toHaveBeenCalledWith("raw");
+  // Nothing edits it: no editor, no edit request, no edit in the menu.
+  fireEvent.mouseDown(row("root")!, { button: 0 });
+  for (const [key, init] of [["Enter", {}], ["F2", {}], ["Delete", {}], ["d", { metaKey: true }], ["ArrowUp", { altKey: true }], ["Enter", { metaKey: true }]] as const) {
+    press(key, init);
+  }
+  fireEvent.doubleClick(row("root")!.querySelector('[data-field="value"]')!);
+  expect(screen.queryByRole("textbox", { name: /Key|Value/ })).toBeNull();
+  fireEvent.contextMenu(row("root")!, { clientX: 10, clientY: 10 });
+  const menu = await screen.findByRole("menu", { name: "Row" });
+  const items = within(menu).getAllByRole("menuitem").map((item) => item.textContent ?? "");
+  expect(items.map((item) => item.replace(/[^A-Za-z ].*$/, "").trim())).toEqual(["Copy Value", "Copy Path", "Show in Hex"]);
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Show in Hex" }));
+  expect(onShowInRaw).toHaveBeenCalledWith(core.rowAt([1]).startByte);
+  expect(screen.getByRole("button", { name: "Show in Hex" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Show in Raw" })).toBeNull();
+  expect(core.edits).toEqual([]);
+});
+
+test("a damaged binary property list offers Show in Hex at the problem", async () => {
+  core.kind = "bplist";
+  core.available = false;
+  const onShowInRaw = vi.fn();
+  render(<StructureView document={binarySummary()} active onStatus={vi.fn()} onChooseMode={vi.fn()}
+    onShowInRaw={onShowInRaw} onUnavailable={vi.fn()} />);
+  const alert = await screen.findByRole("alert");
+  fireEvent.click(within(alert).getByRole("button", { name: "Show in Hex" }));
+  expect(onShowInRaw).toHaveBeenCalledWith("12");
 });

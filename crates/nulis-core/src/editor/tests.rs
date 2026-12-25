@@ -2400,7 +2400,19 @@ fn a_binary_property_list_opens_read_only_without_text_tools() {
         Some("binary property list")
     );
     assert!(document.read_only);
-    assert!(document.capabilities.is_empty());
+    // Its read-only tree (Plan 7, M59), and no text tool.
+    let structure = document.capabilities.structure.clone().expect("tree");
+    assert_eq!(
+        (structure.kind.as_str(), structure.default_mode.as_str()),
+        ("bplist", "tree")
+    );
+    assert_eq!(
+        crate::editor::types::DocumentCapabilities {
+            structure: None,
+            ..document.capabilities.clone()
+        },
+        crate::editor::types::DocumentCapabilities::default()
+    );
     // An XML property list is ordinary text.
     let xml = root.path().join("Info.plist");
     fs::write(&xml, "<plist><dict/></plist>\n").expect("fixture");
