@@ -22,6 +22,12 @@ const RECURSION_LIMIT: usize = 128;
 const STACK_SIZE_LIMIT: usize = 1_024;
 #[cfg(target_os = "linux")]
 const WORKER_ADDRESS_SPACE_BYTES: u64 = 512 * 1024 * 1024;
+/// The native stack the plugin runs on. A process's main thread gets only
+/// 1 MiB on Windows, and a debug build of `boa_engine` 0.22 overflows it on
+/// even a small plugin, so the worker runs the plugin on its own thread with a
+/// stated stack. It is reserved, not committed, and well inside the address
+/// space limit above.
+const WORKER_STACK_BYTES: usize = 16 * 1024 * 1024;
 
 /// Executes one plugin request inside Boa without Node, Web APIs, module
 /// loading, or host functions. The plugin can only return bounded JSON and
@@ -302,7 +308,15 @@ pub fn run_worker_stdio() -> std::io::Result<()> {
     } else {
         serde_json::from_str::<PluginWorkerRequest>(&input)
             .map_err(|error| PluginError::Malformed(error.to_string()))
-            .and_then(|request| execute_worker_request(&request))
+            .and_then(|request| {
+                thread::Builder::new()
+                    .name("nulis-plugin".into())
+                    .stack_size(WORKER_STACK_BYTES)
+                    .spawn(move || execute_worker_request(&request))
+                    .map_err(PluginError::io)?
+                    .join()
+                    .map_err(|_| PluginError::Execution("the plugin worker panicked".into()))?
+            })
     };
     let mut stdout = std::io::stdout().lock();
     serde_json::to_writer(&mut stdout, &result)?;
