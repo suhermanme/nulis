@@ -42,7 +42,6 @@ import { HexViewport } from "./HexViewport";
 import { CompareView } from "./CompareView";
 import { FolderCompareView } from "./FolderCompareView";
 import { HelpWindow } from "./HelpWindow";
-import licenseText from "../../../LICENSE?raw";
 import { TerminalDock, useTerminalDock } from "./TerminalDock";
 import type { TerminalFont } from "./TerminalPanel";
 import { MacroPanel } from "./MacroPanel";
@@ -58,14 +57,13 @@ import { EXPLORER_ENTRY_LIMIT, useWorkspaceFolder } from "./useWorkspaceFolder";
 import { useExternalChanges } from "./useExternalChanges";
 import { reopenSessionDocuments, restoredLayout, sessionToSave } from "./session";
 import { tabActions } from "./tabActions";
+import { AboutDialog, ProductCopy, ProductFacts } from "./AboutDialog";
 import { LargeExportDialog, usePdfExport } from "./usePdfExport";
 import { errorMessage } from "./errors";
 import { WorkTabs } from "./EditorLayout";
 import { FileExplorer, loadExplorerTab, saveExplorerTab, type ExplorerTab } from "./FileExplorer";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { BrandMark } from "./BrandMark";
-import batikDark from "./assets/about-batik-dark.jpg";
-import batikLight from "./assets/about-batik-light.jpg";
 import { ContextMenu, MenuButton, OverflowToolbar, type MenuItem, type ToolbarItem } from "./Toolbar";
 import {
   FIND_EVENTS, FindReplacePanel, ResultsWindow, type FindContext, type FindMessage, type FindTab, type MatchTarget, type ResultList,
@@ -1732,17 +1730,8 @@ export function App() {
     // Runs once, when the previous session has been restored.
   }, [sessionReady]);
 
-  const productCopy = <>
-    <p className="eyebrow">PROFESSIONAL EDITING, BUILT TO SCALE</p>
-    <h1>Write, inspect,<br />and understand.</h1>
-    <p className="lede">Nulis is an original cross-platform editor foundation for text, code, binary data, and files larger than memory.</p>
-  </>;
-  const productFacts = <dl className="foundation-stats"><div><dt>{commands.length}</dt><dd>core commands</dd></div>
-    <div><dt>64-bit</dt><dd>file coordinates</dd></div>
-    <div><dt>v{info?.ipcProtocolVersion ?? "—"}</dt><dd>IPC contract</dd></div>
-  </dl>;
   const welcome = !welcomeVisible ? <div className="no-documents">No file is open</div> : <div className="welcome">
-    {productCopy}
+    <ProductCopy />
     <div className="welcome-actions">
       <button className="primary" type="button" disabled={!sessionReady} onClick={() => void newFile()}>New text file</button>
       <button type="button" disabled={!sessionReady} onClick={() => void openFile()}>Open a file</button>
@@ -1754,7 +1743,7 @@ export function App() {
         saveWelcomeOnStartup(show);
         setWelcomeOnStartup(show);
       }} /><span>Do not show this on startup</span></label>
-    {productFacts}
+    <ProductFacts commandCount={commands.length} ipcProtocolVersion={info?.ipcProtocolVersion} />
   </div>;
 
   return (
@@ -1933,38 +1922,9 @@ export function App() {
         onOpenMatch={(target) => void openMatch(target)} onStatus={setStatus}
         openDocumentIds={new Set(documents.map((document) => document.documentId))} /> : null}
       {contextMenu ? <ContextMenu {...contextMenu} onClose={() => setContextMenu(null)} /> : null}
-      {aboutOpen ? <div className="decision-backdrop" onPointerDown={(event) => {
-        if (event.target === event.currentTarget) setAboutOpen(false);
-      }}>
-        <section className="decision-dialog about-dialog batik" role="dialog" aria-modal="true" aria-labelledby="about-title"
-          style={{ "--about-batik": `url(${activeThemeKind === "light" ? batikLight : batikDark})` } as CSSProperties}
-          data-batik={activeThemeKind === "light" ? "light" : "dark"}
-          onKeyDown={(event) => {
-            keepFocusInDialog(event);
-            if (event.key === "Escape") setAboutOpen(false);
-          }}>
-          <header className="about-identity">
-            <BrandMark className="brand-mark" />
-            <div><h2 id="about-title">Nulis</h2><small>Version {info?.version ?? "—"}</small></div>
-          </header>
-          {licenseOpen ? <pre className="license-text" tabIndex={0} aria-label="GNU General Public License, version 3">{licenseText}</pre> : <>
-            {productCopy}
-            <p className="about-note"><strong>About the name.</strong> “Nulis” is a Javanese word that means “writing” or “to write”.</p>
-            {productFacts}
-            <p className="about-note">Copyright © 2026 Muhammad Edy Suherman.</p>
-            <p className="about-note">Nulis is free software: you can redistribute it and/or modify it under the terms of the
-              GNU General Public License as published by the Free Software Foundation, either version 3 of the License,
-              or (at your option) any later version. It is distributed in the
-              hope that it will be useful, but <strong>without any warranty</strong>; without even the implied warranty of
-              merchantability or fitness for a particular purpose.</p>
-          </>}
-          <div className="decision-actions">
-            <button type="button" aria-pressed={licenseOpen} onClick={() => setLicenseOpen((open) => !open)}>
-              {licenseOpen ? "Back" : "View License"}</button>
-            <button autoFocus type="button" onClick={() => setAboutOpen(false)}>Close</button>
-          </div>
-        </section>
-      </div> : null}
+      {aboutOpen ? <AboutDialog info={info} commandCount={commands.length} themeKind={activeThemeKind}
+        licenseOpen={licenseOpen} onToggleLicense={() => setLicenseOpen((open) => !open)}
+        onClose={() => setAboutOpen(false)} /> : null}
       {helpOpen ? <div className="settings-backdrop" role="presentation">
         <HelpWindow mode="inline" onClose={() => setHelpOpen(false)} />
       </div> : null}
