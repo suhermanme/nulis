@@ -709,15 +709,27 @@ fn narrow(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
 
-/// Decodes the predefined and numeric entities. A reference to any other
-/// entity is left as written, and the second value is true when one was.
+/// Line endings as XML parsers read them: CRLF and a lone CR become LF.
+/// A CR written as `&#13;` is a reference, so it survives this.
+pub(crate) fn normalize_line_ends(raw: &str) -> std::borrow::Cow<'_, str> {
+    if raw.contains('\r') {
+        std::borrow::Cow::Owned(raw.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        std::borrow::Cow::Borrowed(raw)
+    }
+}
+
+/// Decodes the predefined and numeric entities, after reading line endings
+/// as XML does. A reference to any other entity is left as written, and the
+/// second value is true when one was.
 pub(crate) fn decode_entities(raw: &str) -> (String, bool) {
+    let raw = normalize_line_ends(raw);
     if !raw.contains('&') {
-        return (raw.to_owned(), false);
+        return (raw.into_owned(), false);
     }
     let mut out = String::with_capacity(raw.len());
     let mut custom = false;
-    let mut rest = raw;
+    let mut rest: &str = &raw;
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
         let after = &rest[at..];
@@ -759,7 +771,7 @@ pub(crate) fn plain_text(raw: &str) -> String {
         out.push_str(&decode_entities(&rest[..at]).0);
         let inside = &rest[at + 9..];
         let end = inside.find("]]>").unwrap_or(inside.len());
-        out.push_str(&inside[..end]);
+        out.push_str(&normalize_line_ends(&inside[..end]));
         rest = inside.get(end + 3..).unwrap_or("");
     }
     out.push_str(&decode_entities(rest).0);

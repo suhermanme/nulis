@@ -4,8 +4,9 @@ Second milestone of `docs/IMPROVEMENT_PLAN_7.md` (ADR-0027), approved by the own
 1. The core (`feat(core): plist edits in Tree as splices (M57 core)`).
 2. The interface, measurement and docs.
 3. The stale-tree fix carried into Tree edits (see "Carried from the M56 stale-tree fix" below).
+4. The fixes from the owner's review of `d7d9360` (see "Review fixes" below).
 
-The branch is pushed for review, with no pull request. The version is unchanged (0.6.0).
+The branch is pushed for review. The version is unchanged (0.6.0).
 
 M57 is the first milestone that changes files. Every Tree edit is a splice of the text: no whole-text replacement and no Beautify. Each edit is one undo step, is checked against the revision it was read at, and is checked to leave a valid property list before anything changes.
 
@@ -75,9 +76,9 @@ M57 is the first milestone that changes files. Every Tree edit is a splice of th
 ## Checks run (macOS, 2026-12-25)
 
 - `cargo fmt --all --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings`: clean.
-- `cargo test --workspace --locked`: 529 passed, 0 failed, 3 ignored (the measurements). That is 24 more than M56 with its fix.
+- `cargo test --workspace --locked`: 533 passed, 0 failed, 3 ignored (the measurements). That is 28 more than M56 with its fix.
 - `npm run lint` and `npm run typecheck`: clean.
-- Vitest: desktop 32 files, 329 tests (314 on M56 with its fix); SDK 1 file, 2 tests.
+- Vitest: desktop 32 files, 341 tests (314 on M56 with its fix); SDK 1 file, 2 tests.
 - `npm run frontend:build --workspace @nulis/desktop`: green, with Vite's existing chunk-size warning.
 - `python3 .github/scripts/check-links.py`: 0 broken links.
 
@@ -208,6 +209,54 @@ The review of pull request #40 found that Tree's cached tree could be stale afte
    - With the old check the test failed: confirming `<true></true>` rewrote it as `<true/>`. The old check also compared Data by its element text, so multi-line Base64 would have been rewritten on one line. I didn't run that case separately, because the test stops at its first failure.
    - Interface: "confirming a key or value without a change sends nothing, and Tab still moves on".
 
+## Review fixes (owner's review of `d7d9360`, 2026-12-25)
+
+The review ran 9,600 random edits against Python's XML parser, and the edit engine held up. It found four problems in and around the cell editor. For each one I first wrote tests, saw them fail on `d7d9360`, then fixed the problem. Starting a new revision on an encoding or tree-kind change stays, as you accepted.
+
+1. **Multi-line strings lost their line breaks (data loss).**
+   - The cause: the cell editor was an `<input>`, and inputs drop line breaks.
+   - Every text cell is now a `<textarea>`. Enter saves, Escape cancels, Tab moves on. In a string or a key, **Shift+Enter** starts a new line.
+   - A hint under the cell says "Enter saves, Shift+Enter starts a new line, Escape cancels". Other types say "Enter saves, Escape cancels". The hint is linked to the text box with `aria-describedby`.
+   - Pasted line breaks are kept, also when the value started on one line. A cell whose type cannot hold them (Integer, Real, Date) keeps them as typed, and the core refuses the value with its reason. Lines are never joined. Data ignores whitespace, as Base64 allows.
+   - Rows stay one line high. An editor with several lines (or a hint, or a reason) lies over the rows below, up to eight lines, then scrolls. It opens upward when there is less room below it in the tree than above. The edited row is drawn above its neighbors.
+   - **How line breaks inside values are written:**
+     - A line break is written with the document's own line ending, so CRLF in a CRLF file.
+     - Reading follows XML: CRLF and a lone CR in the file read as LF. That way a CRLF file's multi-line value shows with LF, compares equal when confirmed unchanged, and round-trips.
+     - A CR that is not part of a line break is written as `&#13;`, and `&#13;` reads back as CR.
+     - The reading rule lives in `decode_entities`, so keys, values, the filter and key matching all agree. CDATA follows it too, through `plain_text`.
+   - Tests:
+     - core `changing_one_character_of_a_multi_line_value_keeps_every_line_break` (CRLF and LF files; confirming unchanged is no edit; one character changed keeps every line break; undo restores the bytes);
+     - core `a_lone_cr_is_written_as_a_reference_and_reads_back_as_typed` (also a key with a line break);
+     - interface: "a multi-line string keeps every line break when one character changes", "Shift+Enter adds a line instead of saving, and the cell says so" (pasted CRLF text is kept), "a key with a line break opens in an editor that keeps it", and "a multi-line value edited in Tree keeps every line break".
+2. **The hex switch turned bad digits into zeros (data loss).**
+   - `hexToBase64` follows the core's rules: whitespace is ignored, a leading `0x` is allowed, and the rest must be complete pairs of 0-9 and A-F.
+   - Anything else (`48 zz`, `48 6Z`, `48 6`, `0x`) stays as typed, stays in Hex, and the cell says "Hex needs complete pairs of digits 0-9 and A-F".
+   - Bytes are turned into Base64 in 32 KiB chunks, and hex is built without one huge spread.
+   - Tests: the four bad inputs, `0x4869`, and 1,000,000 bytes to hex and back with no loss.
+3. **Characters XML does not allow were written.**
+   - The core refuses them in keys and values (set, add), and names the character: "The text contains U+0007, a character XML does not allow; nothing was changed". The allowed set is XML 1.0's.
+   - **Validate now reports them in existing files** (`format_tools::check_characters` and `check_references`). It reports raw characters anywhere in the document, including in attributes, comments and CDATA. It also reports numeric references that name one, such as `&#0;`, `&#x1B;`, `&#xFFFE;`, `&#xD800;` and `&#99999999999;`.
+   - Validate and the edit's safety check share this tokenizer, so a file that already contains such a character now opens in Raw at the character, with the reason. Before, it showed in Tree. Tree's own edits can't create such a file.
+   - The raw check is one pass over the bytes. On the 7.94 MiB samples, opening Tree went from 42–43 to 46 ms (plist) and from 38–39 to 43 ms (XML). One edit went from 43–45 to 46–47 ms.
+   - A lone CR in a value: see point 1.
+   - Tests: core `characters_xml_does_not_allow_are_refused_by_name` (U+0007, U+0000, U+001B, U+FFFE, U+FFFF, U+000B, each through a set value, a set key, an added key and an added value, with nothing changed), and `xml_refuses_characters_it_does_not_allow_raw_or_as_references` (positions, and allowed edge cases such as `&#9;`, `&#x10FFFF;`, `&#0000065;`, a BOM, emoji).
+4. **A refused value threw away what was typed.**
+   - The cell now waits for the core. If the core refuses, the cell stays open with the typed text, the reason is shown under it (`role="alert"`, linked with `aria-describedby`), and the text box is marked `aria-invalid`. Enter tries again, Escape cancels.
+   - **Clicking elsewhere** saves too. If the core refuses, the cell stays open with the text and the reason. It does not take the focus back, and leaving it again with the same text does not ask the core again. It stays until you return and press Enter or Escape, or start another edit (which discards it).
+   - **An unfinished edit is never saved by being taken away.**
+     - If another pane changes the document, Tree reads it again, closes the cell without saving, and the status bar says "The document changed, so the unfinished edit in Tree was not saved".
+     - The row being edited stays rendered while it is scrolled out of view, so its text is kept.
+     - A cancelled or removed editor ignores the blur that closing it causes, so moving the focus back to the tree never saves it.
+   - Tests:
+     - "a refused value keeps the cell open with the typed text and the reason beside it" (editor);
+     - "a refused edit keeps the typed text with the reason beside it, and changes nothing" (view, then corrected and saved from the same cell);
+     - "clicking elsewhere with a refused value leaves the cell open, unfocused, with the reason" (editor), and "clicking another row with a refused value leaves the cell open with the reason; Escape cancels it" (view);
+     - "an unfinished edit is not saved when another pane changes the document";
+     - "an unfinished edit keeps its text while its row scrolls out of view";
+     - "an editor taken away (a re-read, a closed view) never commits". This one already passed on `d7d9360`.
+
+Every new test except that last one failed on `d7d9360`: 4 core tests and 12 interface tests.
+
 ## Differences from the plan
 
 - **The remap stays in the core.**
@@ -231,6 +280,9 @@ The review of pull request #40 found that Tree's cached tree could be stale afte
 ## Not tested
 
 - The app by hand. Your manual check is the acceptance.
+- The cell editor's look and position in a real window: the overlay over the rows below, opening upward near the bottom edge, and the hint and reason under it. jsdom has no layout, so tests check the behavior and attributes, not the placement.
+- Typing Shift+Enter in a real text box. The tests check that it does not save, and that line breaks typed or pasted are kept; the browser inserts the line itself.
+- A screen reader reading the hint and the reason. The `aria-describedby` links are tested, but no screen reader has been used.
 - Windows and Linux by hand, and screen readers.
 - The time from Enter to the updated row in the app, including IPC and rendering. Only the core's share is measured.
 
@@ -262,7 +314,11 @@ NULIS_MEASURE_WRITE=<folder> target/release/build/nulis-core/*/out/structure_mea
 8. Reload from Disk while Tree shows, after changing the file in another editor. Tree shows the new file, and an edit lands on the right entry. Do the same after changing the encoding, or View As XML and back, from a pane in Raw. Tree reads the document again each time.
 9. A string longer than 200 characters: its row ends with one "…". Enter opens the whole value. Enter again changes nothing (no unsaved mark).
 10. The 7.94 MiB `big.plist`: edit a value deep in the array. The row should update without a noticeable pause.
-11. Edit, then quit without saving. On the next start, recovery should offer the edited text.
+11. Paste multi-line text (for example terminal output with colors) into a string. The line breaks stay. A control character such as ESC is refused, the cell keeps the text, and the reason names the character. Change one character in a three-line value in a CRLF file and save: Raw should show CRLF between the lines.
+12. Type `twelve` into an Integer and press Enter: the cell stays open with the reason. Click another row: still open. Click back, press Escape: the old value. Type a key that already exists, then press Tab: the same.
+13. In Data, switch to Hex, type `48 6Z`, then switch back. It stays as typed, with a note.
+14. Start typing in a cell, then scroll far away and back: the text is still there. Start typing, then edit the same document in another pane: the cell closes, unsaved, and the status bar says so.
+15. Edit, then quit without saving. On the next start, recovery should offer the edited text.
 
 ## Next
 

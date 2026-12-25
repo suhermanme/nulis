@@ -200,7 +200,54 @@ fn find_before(text: &str, from: usize, end: usize, needle: &str) -> Option<usiz
         .map(|offset| from + offset)
 }
 
-/// Every `&` must begin a named or numeric reference ending in `;`.
+/// Whether XML 1.0 allows a character in a document: tab, LF, CR,
+/// U+0020–U+D7FF, U+E000–U+FFFD and U+10000–U+10FFFF.
+pub(crate) const fn is_xml_char(character: char) -> bool {
+    matches!(character, '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..)
+}
+
+/// The first character XML does not allow, anywhere in the text. One pass
+/// over the bytes: in UTF-8 those characters are the C0 controls other than
+/// tab, LF and CR, and U+FFFE and U+FFFF (`EF BF BE`, `EF BF BF`); a Rust
+/// string cannot hold a surrogate.
+fn check_characters(text: &str) -> Result<(), ToolError> {
+    let bytes = text.as_bytes();
+    let bad = bytes.iter().enumerate().position(|(at, byte)| match *byte {
+        b'\t' | b'\n' | b'\r' => false,
+        0x00..=0x1F => true,
+        0xEF => bytes.get(at + 1) == Some(&0xBF) && matches!(bytes.get(at + 2), Some(0xBE | 0xBF)),
+        _ => false,
+    });
+    match bad {
+        Some(at) => {
+            let character = text[at..].chars().next().unwrap_or_default();
+            fail(
+                format!(
+                    "U+{:04X} is a character XML does not allow",
+                    u32::from(character)
+                ),
+                at,
+            )
+        }
+        None => Ok(()),
+    }
+}
+
+/// The character a numeric reference's digits name, if XML allows it.
+fn referenced_character(digits: &str, radix: u32) -> Option<char> {
+    // More digits than any code point needs (leading zeros aside) overflow.
+    let digits = digits.trim_start_matches('0');
+    if digits.len() > 8 {
+        return None;
+    }
+    u32::from_str_radix(if digits.is_empty() { "0" } else { digits }, radix)
+        .ok()
+        .and_then(char::from_u32)
+        .filter(|character| is_xml_char(*character))
+}
+
+/// Every `&` must begin a named or numeric reference ending in `;`, and a
+/// numeric reference must name a character XML allows.
 fn check_references(text: &str, start: usize, end: usize) -> Result<(), ToolError> {
     let bytes = text.as_bytes();
     let mut index = start;
@@ -225,6 +272,18 @@ fn check_references(text: &str, start: usize, end: usize) -> Result<(), ToolErro
         });
         if !valid {
             return fail("'&' must start an entity such as &amp; or &#38;", at);
+        }
+        if let Some(body) = body.filter(|body| body.starts_with('#')) {
+            let named = match body.strip_prefix("#x") {
+                Some(hex) => referenced_character(hex, 16),
+                None => referenced_character(&body[1..], 10),
+            };
+            if named.is_none() {
+                return fail(
+                    format!("&{body}; refers to a character XML does not allow"),
+                    at,
+                );
+            }
         }
         index = close.unwrap_or(at) + 1;
     }
@@ -373,6 +432,7 @@ pub(crate) fn tokenize_xml(text: &str) -> Result<Vec<XmlToken<'_>>, ToolError> {
         name: "",
         preserve: false,
     };
+    check_characters(text)?;
     let mut tokens = Vec::new();
     let mut open: Vec<XmlToken<'_>> = Vec::new();
     let mut roots = 0_usize;
@@ -677,6 +737,77 @@ mod tests {
         // after it does not count against it.
         assert!(validate_xml("<a>text<![CDATA[x]]></a>").is_ok());
         assert!(validate_xml("<a><!-- note --><b>--</b></a>").is_ok());
+    }
+
+    #[test]
+    fn xml_refuses_characters_it_does_not_allow_raw_or_as_references() {
+        for (source, at) in [
+            ("<a>bell \u{7} here</a>", "\u{7}"),
+            ("<a>nul \u{0}</a>", "\u{0}"),
+            ("<a>esc \u{1b}[0m</a>", "\u{1b}"),
+            ("<a>\u{fffe}</a>", "\u{fffe}"),
+            ("<a>\u{ffff}</a>", "\u{ffff}"),
+            ("<a b=\"\u{1}\"/>", "\u{1}"),
+            ("<a><!-- \u{8} --></a>", "\u{8}"),
+            ("<a><![CDATA[\u{c}]]></a>", "\u{c}"),
+        ] {
+            let error = validate_xml(source).expect_err(source);
+            assert!(
+                error.message.contains("XML does not allow"),
+                "{source:?}: {}",
+                error.message
+            );
+            assert!(error.message.contains(&format!(
+                "U+{:04X}",
+                u32::from(at.chars().next().unwrap_or_default())
+            )));
+            assert!(
+                source[error.offset..].starts_with(at),
+                "{source:?}: offset {}",
+                error.offset
+            );
+        }
+        for reference in [
+            "&#0;",
+            "&#x0;",
+            "&#7;",
+            "&#x1B;",
+            "&#xFFFE;",
+            "&#xFFFF;",
+            "&#xD800;",
+            "&#55296;",
+            "&#x110000;",
+            "&#99999999999;",
+        ] {
+            let source = format!("<a>x {reference}</a>");
+            let error = validate_xml(&source).expect_err(&source);
+            assert!(
+                error.message.contains("XML does not allow"),
+                "{source}: {}",
+                error.message
+            );
+            assert!(source[error.offset..].starts_with(reference));
+        }
+        for allowed in [
+            "&#9;",
+            "&#10;",
+            "&#13;",
+            "&#x20;",
+            "&#xD7FF;",
+            "&#xE000;",
+            "&#xFFFD;",
+            "&#x10000;",
+            "&#x10FFFF;",
+            "&#0000065;",
+            "\t\r\n",
+            "\u{feff}text",
+            "é€😀",
+        ] {
+            let source = format!("<a>{allowed}</a>");
+            assert!(validate_xml(&source).is_ok(), "{source:?}");
+        }
+        // A byte order mark at the start is no character of the text.
+        assert!(validate_xml("\u{feff}<a/>").is_ok());
     }
 
     #[test]

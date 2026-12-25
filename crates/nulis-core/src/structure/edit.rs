@@ -359,6 +359,35 @@ pub(crate) fn apply_to_text(text: &str, splices: &[TextSplice]) -> String {
     out
 }
 
+/// A key or value as element text that reads back exactly as typed: `&`,
+/// `<` and `>` as entities, a line break as the document writes them (XML
+/// reads any line ending back as LF), and a CR that is not part of a line
+/// break as `&#13;`, which XML would otherwise read as LF. A character XML
+/// does not allow is refused, by name.
+fn escape_text(text: &str, newline: &str) -> Result<String, String> {
+    if let Some(bad) = text
+        .chars()
+        .find(|character| !crate::format_tools::is_xml_char(*character))
+    {
+        return Err(format!(
+            "The text contains U+{:04X}, a character XML does not allow; nothing was changed",
+            u32::from(bad)
+        ));
+    }
+    let mut out = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '\n' => out.push_str(newline),
+            '\r' => out.push_str("&#13;"),
+            other => out.push(other),
+        }
+    }
+    Ok(out)
+}
+
 /// `&`, `<` and `>` as entities: text that reads back as typed.
 pub(crate) fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -666,13 +695,16 @@ impl Planner<'_> {
             TextSplice {
                 start: node.start(),
                 end: start,
-                text: format!("<key>{}</key>", escape(key)),
+                text: format!(
+                    "<key>{}</key>",
+                    escape_text(key, document_newline(self.text))?
+                ),
             }
         } else {
             TextSplice {
                 start,
                 end,
-                text: escape(key),
+                text: escape_text(key, document_newline(self.text))?,
             }
         };
         Ok(EditPlan {
@@ -698,10 +730,15 @@ impl Planner<'_> {
     }
 
     /// The element text for a scalar typed as the tree shows it.
-    fn scalar_element(kind: PlistType, value: &str, format: DataFormat) -> Result<String, String> {
+    fn scalar_element(
+        kind: PlistType,
+        value: &str,
+        format: DataFormat,
+        newline: &str,
+    ) -> Result<String, String> {
         let name = kind.element();
         Ok(match kind {
-            PlistType::String => format!("<string>{}</string>", escape(value)),
+            PlistType::String => format!("<string>{}</string>", escape_text(value, newline)?),
             PlistType::Boolean => match value.trim().to_ascii_lowercase().as_str() {
                 "true" | "yes" => "<true/>".to_owned(),
                 "false" | "no" => "<false/>".to_owned(),
@@ -713,7 +750,7 @@ impl Planner<'_> {
                 if let Some(problem) = scalar_problem(name, trimmed) {
                     return Err(problem);
                 }
-                format!("<{name}>{}</{name}>", escape(trimmed))
+                format!("<{name}>{}</{name}>", escape_text(trimmed, newline)?)
             }
             PlistType::Dictionary | PlistType::Array => {
                 return Err("A dictionary or an array has no value of its own".into())
@@ -730,7 +767,7 @@ impl Planner<'_> {
         if self.holds(&node, kind, value, format) {
             return Ok(Self::unchanged(&node));
         }
-        let element = Self::scalar_element(kind, value, format)?;
+        let element = Self::scalar_element(kind, value, format, document_newline(self.text))?;
         let spans = self.spans(&node);
         if self.text[spans.value_start..spans.end] == element {
             return Ok(Self::unchanged(&node));
@@ -826,7 +863,15 @@ impl Planner<'_> {
         } else {
             let content = self.content(&node);
             let fits = (!to.is_container())
-                .then(|| Self::scalar_element(to, &content, DataFormat::Base64).ok())
+                .then(|| {
+                    Self::scalar_element(
+                        to,
+                        &content,
+                        DataFormat::Base64,
+                        document_newline(self.text),
+                    )
+                    .ok()
+                })
                 .flatten();
             if let Some(element) = fits {
                 (element, None)
@@ -879,7 +924,7 @@ impl Planner<'_> {
     ) -> Result<String, String> {
         let element = match value {
             Some(value) if !kind.is_container() => {
-                Self::scalar_element(kind, value, DataFormat::Base64)?
+                Self::scalar_element(kind, value, DataFormat::Base64, document_newline(self.text))?
             }
             _ => kind.default_element().to_owned(),
         };
@@ -899,7 +944,10 @@ impl Planner<'_> {
             }
             None => self.unique_key(siblings, "New item", None),
         };
-        Ok(format!("<key>{}</key>{separator}{element}", escape(&key)))
+        Ok(format!(
+            "<key>{}</key>{separator}{element}",
+            escape_text(&key, document_newline(self.text))?
+        ))
     }
 
     /// How a dictionary writes the space between a key and its value.

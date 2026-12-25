@@ -101,6 +101,8 @@ export function StructureView({
   const onUnavailableRef = useRef(onUnavailable);
   onUnavailableRef.current = onUnavailable;
   const [editing, setEditing] = useState<{ rowId: number; field: StructureField; initial: string } | null>(null);
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
   const [confirm, setConfirm] = useState<{ question: string; edit: StructureEdit } | null>(null);
   // After an edit in this view: the row to select, and the cell to edit next (Tab).
   const pendingSelect = useRef<string | null>(null);
@@ -121,6 +123,9 @@ export function StructureView({
     let cancelled = false;
     const selectByte = pendingSelect.current;
     pendingSelect.current = null;
+    // Another view changed the text: an unfinished edit here names a row of
+    // the old revision, so it is closed without saving, and the user is told.
+    if (editingRef.current) onStatus("The document changed, so the unfinished edit in Tree was not saved");
     setEditing(null);
     void tree.refresh(caretByte, selectByte).then((next) => {
       if (cancelled || !next) return;
@@ -168,44 +173,57 @@ export function StructureView({
     void startEdit(selected, field);
   }, [selected?.id, state?.revision]);
 
-  /** Sends one edit to the core; it asks first when the edit would lose data. */
-  const runEdit = async (edit: StructureEdit, next: StructureField | null = null) => {
+  /**
+   * Sends one edit to the core; it asks first when the edit would lose data.
+   * Resolves with the core's reason when it refuses, or null.
+   */
+  const runEdit = async (edit: StructureEdit, next: StructureField | null = null): Promise<string | null> => {
     if (!editable) {
-      onStatus(document.readOnly ? "The document is read-only" : "Tree edits property lists only");
-      return;
+      const reason = document.readOnly ? "The document is read-only" : "Tree edits property lists only";
+      onStatus(reason);
+      return reason;
     }
     const at = tree.revision();
-    if (at === null) return;
+    if (at === null) return "Tree is still reading the document";
     try {
       const result = await executeCommand<StructureEditResult>({
         id: "structure.edit", context: { windowId: "main", documentId: document.documentId },
         arguments: { expectedRevision: at, edit },
       });
-      if (result.confirm) { setConfirm({ question: result.confirm, edit }); return; }
+      if (result.confirm) { setConfirm({ question: result.confirm, edit }); return null; }
       if (!result.document) {
         // Nothing changed: carry on with the same row.
         if (next && selected) void startEdit(selected, next);
-        return;
+        return null;
       }
       pendingSelect.current = result.selectByte ?? null;
       pendingField.current = next;
       onDocumentChange?.(result.document);
       onStatus(EDIT_STATUS[edit.action]);
+      return null;
     } catch (error: unknown) {
-      onStatus(error instanceof Error ? error.message : "Could not change the document");
+      const reason = error instanceof Error ? error.message : "Could not change the document";
+      onStatus(reason);
+      return reason;
     }
   };
 
-  const commitCell = (row: StructureRow, { field, value, format, next, changed }: CellCommit) => {
-    setEditing(null);
-    gridRef.current?.focus({ preventScroll: true });
+  /** Finishes a cell: the cell closes unless the core refuses the value. */
+  const commitCell = async (row: StructureRow, { field, value, format, next, changed }: CellCommit): Promise<string | null> => {
+    const close = () => {
+      setEditing(null);
+      // Focus returns to the tree only if it was in the tree (not after a click elsewhere).
+      const active = window.document.activeElement;
+      if (!active || active === window.document.body || gridRef.current?.contains(active)) gridRef.current?.focus({ preventScroll: true });
+    };
     // Confirmed as it was: no request, so no edit, undo step or unsaved mark.
-    if (!changed) { if (next) void startEdit(row, next); return; }
-    if (field === "key") void runEdit({ action: "setKey", row: row.id, key: value }, next);
-    else if (field === "type") {
-      if (value === row.kind) { if (next) void startEdit(row, next); return; }
-      void runEdit({ action: "changeType", row: row.id, to: value as NonNullable<ReturnType<typeof plistTypeOf>> }, next);
-    } else void runEdit({ action: "setValue", row: row.id, value, ...(format ? { format } : {}) }, next);
+    if (!changed || (field === "type" && value === row.kind)) { close(); if (next) void startEdit(row, next); return null; }
+    const edit: StructureEdit = field === "key" ? { action: "setKey", row: row.id, key: value }
+      : field === "type" ? { action: "changeType", row: row.id, to: value as NonNullable<ReturnType<typeof plistTypeOf>> }
+      : { action: "setValue", row: row.id, value, ...(format ? { format } : {}) };
+    const reason = await runEdit(edit, next);
+    if (reason === null) close();
+    return reason;
   };
 
   const parentRowOf = (row: StructureRow) => {
@@ -262,6 +280,13 @@ export function StructureView({
   for (let index = first; index < last; index += 1) {
     const line = lineAtIndex(index);
     if (line) visible.push({ index, line });
+  }
+  // The row being edited stays on the page while it is scrolled away, so
+  // its unfinished text is kept (and never saved by being taken away).
+  const editingLine = editing && !filtering ? tree.lineOf(editing.rowId) : -1;
+  if (editingLine >= 0 && (editingLine < first || editingLine >= last)) {
+    const line = lineAtIndex(editingLine);
+    if (line) visible.push({ index: editingLine, line });
   }
 
   // Rows scrolled into view that are not loaded yet are read a page at a time.
@@ -497,7 +522,7 @@ export function StructureView({
                   onCancel={() => { setEditing(null); gridRef.current?.focus({ preventScroll: true }); }} />
                 : null;
               return <div key={row.id} id={`${idPrefix}-row-${row.id}`} role="row"
-                className={`structure-row${isSelected ? " selected" : ""}${matched ? " matched" : ""}${row.readOnly ? " read-only" : ""}`}
+                className={`structure-row${editing?.rowId === row.id ? " editing" : ""}${isSelected ? " selected" : ""}${matched ? " matched" : ""}${row.readOnly ? " read-only" : ""}`}
                 aria-level={row.depth + 1} aria-expanded={container && !filtering ? open : undefined}
                 aria-setsize={siblings} aria-posinset={row.index + 1} aria-selected={isSelected} aria-rowindex={index + 1}
                 style={{ top: index * ROW_HEIGHT, height: ROW_HEIGHT }}

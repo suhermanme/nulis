@@ -110,9 +110,10 @@ Details: `handover/M56_HANDOVER.md`.
 
 **Result (2026-12-25, macOS):**
 - `cargo fmt --all --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings`: clean.
-- `cargo test --workspace --locked`: 529 passed, 0 failed, 3 ignored (the measurements), after the rebase onto the M56 stale-tree fix.
+- `cargo test --workspace --locked`: 533 passed, 0 failed, 3 ignored (the measurements), after the rebase onto the M56 stale-tree fix and the owner's M57 review fixes.
 - `npm run lint` and `npm run typecheck`: clean.
-- Vitest: desktop 32 files, 329 tests; SDK 1 file, 2 tests.
+- Vitest: desktop 32 files, 341 tests; SDK 1 file, 2 tests.
+- Review fixes (owner's review of `d7d9360`): multi-line strings and keys keep their line breaks (textarea, Shift+Enter, line breaks written with the document's line ending and read as XML does, a lone CR as `&#13;`); the hex switch accepts only complete pairs; characters XML does not allow are refused in edits and reported by Validate, raw or as references; a refused value keeps the cell open with the reason; an unfinished edit is never saved by a re-read, scrolling or closing.
 - Carried from the M56 fix: reload then edit; edits prepared before a reload, encoding change or View As refused; row moves forgotten on all three; long values edited from their full text; confirming a value unchanged makes no edit, however it is written. See the M57 handover.
 - `frontend:build`: green, with Vite's existing chunk-size warning.
 - Link check: 0 broken links.

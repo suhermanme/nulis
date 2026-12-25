@@ -706,18 +706,80 @@ test("a type change that would lose the value asks first; Cancel changes nothing
   expect(core.edits.at(-1)).toEqual({ action: "changeType", row: 1, to: "integer", confirm: true });
 });
 
-test("a refused edit shows why and changes nothing", async () => {
+test("a refused edit keeps the typed text with the reason beside it, and changes nothing", async () => {
   const { onDocumentChange, onStatus } = renderPanes();
   await openSizes(0, "0");
   pressIn(0, "Enter");
   const input = await screen.findByRole("textbox", { name: "Value" });
   fireEvent.change(input, { target: { value: "twelve" } });
   fireEvent.keyDown(input, { key: "Enter" });
-  await waitFor(() => expect(onStatus).toHaveBeenCalledWith("<integer> must hold a whole number, not \"twelve\""));
+  const reason = "<integer> must hold a whole number, not \"twelve\"";
+  await waitFor(() => expect(input).toHaveAccessibleDescription(new RegExp(reason.replace(/[<>"]/g, "."))));
+  expect(onStatus).toHaveBeenCalledWith(reason);
+  expect(screen.getByRole("textbox", { name: "Value" })).toBe(input);
+  expect(input).toHaveValue("twelve");
   expect(onDocumentChange).not.toHaveBeenCalled();
   expect(core.revision).toBe(0);
-  expect(paneRow(0, "0")).toHaveTextContent("12");
+  // Fixed and saved from the same cell.
+  fireEvent.change(input, { target: { value: "13" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(paneRow(0, "0")).toHaveTextContent("13"));
+  expect(screen.queryByRole("textbox")).toBeNull();
   expect(paneSelected(0)).toBe("0");
+});
+
+test("clicking another row with a refused value leaves the cell open with the reason; Escape cancels it", async () => {
+  renderPanes();
+  await openSizes(0, "0");
+  pressIn(0, "Enter");
+  const input = await screen.findByRole("textbox", { name: "Value" });
+  fireEvent.change(input, { target: { value: "twelve" } });
+  fireEvent.mouseDown(paneRow(0, "1")!, { button: 0 });
+  fireEvent.blur(input, { relatedTarget: grids()[0] });
+  await waitFor(() => expect(input).toHaveAttribute("aria-invalid", "true"));
+  expect(input).toHaveValue("twelve");
+  expect(core.edits).toEqual([{ action: "setValue", row: core.rowAt([2, 0]).id, value: "twelve" }]);
+  expect(core.revision).toBe(0);
+  input.focus();
+  fireEvent.keyDown(input, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+  expect(paneRow(0, "0")).toHaveTextContent("12");
+  expect(core.edits).toHaveLength(1);
+});
+
+test("an unfinished edit is not saved when another pane changes the document", async () => {
+  const { onStatus } = renderPanes(2);
+  await openSizes(0, "0");
+  await openSizes(1, "1");
+  fireEvent.mouseDown(paneRow(0, "0")!, { button: 0 });
+  pressIn(0, "Enter");
+  const input = await screen.findByRole("textbox", { name: "Value" });
+  fireEvent.change(input, { target: { value: "99" } });
+  // The other pane deletes "14".
+  pressIn(1, "Delete");
+  await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+  // Only the other pane's delete reached the core.
+  expect(core.edits).toEqual([expect.objectContaining({ action: "delete" })]);
+  expect(sizeValues()).toEqual(["12"]);
+  expect(onStatus).toHaveBeenCalledWith("The document changed, so the unfinished edit in Tree was not saved");
+});
+
+test("an unfinished edit keeps its text while its row scrolls out of view", async () => {
+  core.load({ kind: "array", items: Array.from({ length: 600 }, (_, index) => ({ kind: "integer" as const, value: String(index) })) }, 0);
+  renderPanes();
+  await waitFor(() => expect(paneRow(0, "Root")).toBeDefined());
+  pressIn(0, "ArrowRight");
+  await waitFor(() => expect(paneRow(0, "0")).toBeDefined());
+  fireEvent.mouseDown(paneRow(0, "0")!, { button: 0 });
+  pressIn(0, "Enter");
+  const input = await screen.findByRole("textbox", { name: "Value" });
+  fireEvent.change(input, { target: { value: "unfinished" } });
+  const grid = grids()[0]!;
+  grid.scrollTop = 24 * 400;
+  fireEvent.scroll(grid);
+  await waitFor(() => expect(paneRow(0, "400")).toBeDefined());
+  expect(screen.getByRole("textbox", { name: "Value" })).toHaveValue("unfinished");
+  expect(core.edits).toEqual([]);
 });
 
 test("after add, delete, duplicate, move, undo and redo, every pane keeps the right rows expanded and selected", async () => {
@@ -897,4 +959,20 @@ test("confirming a key or value without a change sends nothing, and Tab still mo
   await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
   expect(core.edits).toEqual([]);
   expect(core.revision).toBe(0);
+});
+
+test("a multi-line value edited in Tree keeps every line break", async () => {
+  core.load({ kind: "dictionary", entries: [["Notes", { kind: "string", value: "line 1\nline 2\nline 3" }]] }, 0);
+  renderPanes();
+  await waitFor(() => expect(paneRow(0, "Root")).toBeDefined());
+  pressIn(0, "ArrowRight");
+  await waitFor(() => expect(paneRow(0, "Notes")).toBeDefined());
+  fireEvent.mouseDown(paneRow(0, "Notes")!, { button: 0 });
+  pressIn(0, "Enter");
+  const input = await screen.findByRole("textbox", { name: "Value" });
+  expect(input).toHaveValue("line 1\nline 2\nline 3");
+  expect(input).toHaveAttribute("rows", "3");
+  fireEvent.change(input, { target: { value: "line 1\nline X\nline 3" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(core.edits).toEqual([{ action: "setValue", row: 1, value: "line 1\nline X\nline 3" }]));
 });
