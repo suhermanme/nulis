@@ -3,7 +3,7 @@ import { keepFocusInDialog } from "./dialogFocus";
 import { PageSetupDialog } from "./PageSetupDialog";
 import { RenameDialog } from "./RenameDialog";
 import { codePointLabel, encodingLabel, groupDigits, sizeLabel } from "./statusLabels";
-import { baseName, comparablePath, defaultCustomization, dropDocument, folderName, usableSession } from "./workbenchDefaults";
+import { comparablePath, defaultCustomization, dropDocument, usableSession } from "./workbenchDefaults";
 import { loadPrintSettings, savePrintSettings, type PrintSettings } from "./printSettings";
 import { isTauri } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
@@ -35,14 +35,11 @@ import type {
   WorkbenchSession,
   WorkspaceDirectory,
   WorkspaceEntry,
-  WorkspaceFileList,
   WorkspaceSummary,
 } from "./contracts";
 import { DEFAULT_REMOTE_IMAGE_POLICY, DEFAULT_SUGGEST_SETTINGS, remoteImagePolicyOf, suggestSettingsOf } from "./contracts";
 import { remoteImagesAllowed } from "./MarkdownPreview";
 import { EditorViewport } from "./EditorViewport";
-import { Picker, type PickerItem } from "./Picker";
-import { rankMatches } from "./quickOpen";
 import { HexViewport } from "./HexViewport";
 import { CompareView } from "./CompareView";
 import { FolderCompareView } from "./FolderCompareView";
@@ -57,6 +54,7 @@ import { ProblemsPanel } from "./ProblemsPanel";
 import { useDocumentProblems } from "./useDocumentProblems";
 import { useClipboardHistory } from "./useClipboardHistory";
 import { useRecentFiles } from "./useRecentFiles";
+import { useQuickOpen } from "./useQuickOpen";
 import { LargeExportDialog, usePdfExport } from "./usePdfExport";
 import { errorMessage } from "./errors";
 import { WorkTabs } from "./EditorLayout";
@@ -156,7 +154,6 @@ function matchesChord(event: KeyboardEvent, chord: string): boolean {
     && event.shiftKey === parts.includes("Shift") && event.altKey === parts.includes("Alt");
 }
 
-const MAX_QUICK_OPEN_RESULTS = 50;
 
 export function App() {
   const desktopShell = isTauri();
@@ -195,8 +192,6 @@ export function App() {
   const [renameTarget, setRenameTarget] = useState<{ documentId: string; name: string } | null>(null);
   const [renameBusy, setRenameBusy] = useState(false);
   const [placesReveal, setPlacesReveal] = useState<{ path: string; id: number } | undefined>(undefined);
-  const [quickOpen, setQuickOpen] = useState<{ files: string[]; truncated: boolean; loading: boolean } | null>(null);
-  const [quickQuery, setQuickQuery] = useState("");
   const [welcomeOnStartup, setWelcomeOnStartup] = useState(loadWelcomeOnStartup);
   // The welcome screen stays for this session after its tick box turns it off for the next start.
   const [welcomeVisible, setWelcomeVisible] = useState(loadWelcomeOnStartup);
@@ -1090,19 +1085,9 @@ export function App() {
   };
   const { rememberClipboard, openClipboardHistory, insertRequest, historyPicker } =
     useClipboardHistory({ activeDocument, viewModes, setStatus });
-  const openQuickOpen = () => {
-    setQuickQuery("");
-    setQuickOpen({ files: [], truncated: false, loading: Boolean(workspace) });
-    if (!workspace) return;
-    void executeCommand<WorkspaceFileList>({ id: "workspace.listFiles", context: { windowId: "main" }, arguments: {} })
-      .then((listing) => setQuickOpen((current) => current && {
-        files: listing?.files ?? [], truncated: listing?.truncated ?? false, loading: false,
-      }))
-      .catch((error: unknown) => {
-        setQuickOpen((current) => current && { ...current, loading: false });
-        setStatus(errorMessage(error, "Could not list the folder"));
-      });
-  };
+  const { openQuickOpen, quickPicker } = useQuickOpen({
+    documents, workspace, recentFiles, showDocument, openWorkspaceFile, openRecentPath, setStatus,
+  });
   const revealInPlaces = () => {
     const path = activeDocument?.sourcePath;
     if (!path) { setStatus("Only a saved file on this computer can be shown in Places"); return; }
@@ -2067,37 +2052,6 @@ export function App() {
   const activeCount = characterCount && characterCount.documentId === activeDocument?.documentId
     ? characterCount : undefined;
   const activeCharacters = activeCount?.characters;
-  // Quick Open: open files first, then the folder's files, then recent files.
-  const quickCandidates = quickOpen ? (() => {
-    const seen = new Set<string>();
-    const entries: Array<PickerItem & { name: string; path: string; open(): Promise<unknown> | void }> = [];
-    for (const document of documents) {
-      const path = document.sourcePath ?? document.name;
-      seen.add(path);
-      entries.push({ key: `open:${document.documentId}`, title: document.name, detail: "Open", tooltip: path,
-        name: document.name, path, open: () => showDocument(document.documentId) });
-    }
-    if (workspace) {
-      const separator = workspace.root.includes("\\") ? "\\" : "/";
-      for (const relative of quickOpen.files) {
-        const path = `${workspace.root.replace(/[\\/]$/, "")}${separator}${relative}`;
-        if (seen.has(path)) continue;
-        seen.add(path);
-        const name = baseName(relative);
-        entries.push({ key: `folder:${relative}`, title: name, detail: folderName(relative) === relative ? workspace.name : folderName(relative),
-          tooltip: path, name, path: relative,
-          open: () => openWorkspaceFile({ name, relativePath: relative, kind: "file" }) });
-      }
-    }
-    for (const path of recentFiles) {
-      if (seen.has(path)) continue;
-      seen.add(path);
-      entries.push({ key: `recent:${path}`, title: baseName(path), detail: `Recent · ${folderName(path)}`, tooltip: path,
-        name: baseName(path), path, open: () => openRecentPath(path) });
-    }
-    return entries;
-  })() : [];
-  const quickMatches = rankMatches(quickCandidates, quickQuery, (entry) => entry, MAX_QUICK_OPEN_RESULTS);
   const lineEndingStyle = activeCount?.lineEnding;
   const lineEndingLabel = lineEndingStyle === "mixed" ? "Mixed"
     : lineEndingStyle && lineEndingStyle !== "none" ? LINE_ENDING_LABELS[lineEndingStyle] : "LF";
@@ -2340,11 +2294,7 @@ export function App() {
         </section>
       </div> : null}
       {recentPicker}
-      {quickOpen ? <Picker label="Quick Open" searchLabel="Search files" placeholder="Type part of a file name"
-        query={quickQuery} onQuery={setQuickQuery} items={quickMatches}
-        emptyText={quickOpen.loading ? "Listing the folder…" : "No matching files"}
-        onChoose={(item) => { setQuickOpen(null); void item.open(); }} onClose={() => setQuickOpen(null)}
-        footer={quickOpen.truncated ? <small>Only the first {quickOpen.files.length.toLocaleString()} files of the folder are listed</small> : undefined} /> : null}
+      {quickPicker}
       {historyPicker}
       {renameTarget ? <RenameDialog name={renameTarget.name} busy={renameBusy}
         onSubmit={(name) => void submitRename(name)} onCancel={() => setRenameTarget(null)} /> : null}
