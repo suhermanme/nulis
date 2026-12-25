@@ -339,7 +339,8 @@ impl PieceTable {
         }
         let original_len = self.len();
         let mut lower_bound = original_len;
-        let mut _final_len = original_len;
+        // Tracked only so a batch whose result would overflow `u64` is refused.
+        let mut final_len = original_len;
         let mut additions = Vec::new();
         let mut add_ranges = Vec::with_capacity(replacements.len());
 
@@ -354,7 +355,7 @@ impl PieceTable {
             lower_bound = *offset;
             let inserted_len =
                 u64::try_from(inserted.len()).map_err(|_| DocumentError::LengthOverflow)?;
-            _final_len = _final_len
+            final_len = final_len
                 .checked_sub(*delete_len)
                 .and_then(|len| len.checked_add(inserted_len))
                 .ok_or(DocumentError::LengthOverflow)?;
