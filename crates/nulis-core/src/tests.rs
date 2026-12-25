@@ -1295,7 +1295,7 @@ fn customization_and_theme_lifecycle_persist_through_core_commands() {
     let themes = core
         .execute_command("theme.list", CommandContext::default(), Value::Null)
         .expect("list themes");
-    assert_eq!(themes.as_array().expect("theme array").len(), 99);
+    assert_eq!(themes.as_array().expect("theme array").len(), 102);
 
     let mut customization = core
         .execute_command("customization.get", CommandContext::default(), Value::Null)
