@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { keepFocusInDialog } from "./dialogFocus";
 import { PageSetupDialog } from "./PageSetupDialog";
 import { RenameDialog } from "./RenameDialog";
 import { codePointLabel, encodingLabel, groupDigits, sizeLabel } from "./statusLabels";
-import { comparablePath, defaultCustomization, dropDocument, usableSession } from "./workbenchDefaults";
+import { defaultCustomization, dropDocument, usableSession } from "./workbenchDefaults";
 import { loadPrintSettings, savePrintSettings, type PrintSettings } from "./printSettings";
 import { isTauri } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
@@ -34,7 +34,6 @@ import type {
   ValidationReport,
   WorkbenchSession,
   WorkspaceDirectory,
-  WorkspaceEntry,
   WorkspaceSummary,
 } from "./contracts";
 import { DEFAULT_REMOTE_IMAGE_POLICY, DEFAULT_SUGGEST_SETTINGS, remoteImagePolicyOf, suggestSettingsOf } from "./contracts";
@@ -56,6 +55,7 @@ import { useClipboardHistory } from "./useClipboardHistory";
 import { useRecentFiles } from "./useRecentFiles";
 import { useQuickOpen } from "./useQuickOpen";
 import { CommandPalette, useCommandPalette } from "./CommandPalette";
+import { EXPLORER_ENTRY_LIMIT, useWorkspaceFolder } from "./useWorkspaceFolder";
 import { LargeExportDialog, usePdfExport } from "./usePdfExport";
 import { errorMessage } from "./errors";
 import { WorkTabs } from "./EditorLayout";
@@ -121,8 +121,6 @@ import {
 } from "./preferences";
 import { exportWindowTheme } from "./windowTheme";
 
-const EXPLORER_ENTRY_LIMIT = 500;
-const MAX_LOADED_WORKSPACE_DIRECTORIES = 256;
 const NATIVE_MENU_EVENT = "nulis://menu-command";
 const EXTERNAL_CHECK_INTERVAL_MS = 3000;
 /** Files sent by the system while Nulis runs: Finder Open With, the Dock, a second launch. */
@@ -221,10 +219,6 @@ export function App() {
   const [sidebarVisible, setSidebarVisible] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState(260);
   const [resizingSidebar, setResizingSidebar] = useState(false);
-  const [workspace, setWorkspace] = useState<WorkspaceSummary | null>(null);
-  const [workspaceDirectories, setWorkspaceDirectories] = useState<Record<string, WorkspaceDirectory>>({});
-  const [expandedDirectories, setExpandedDirectories] = useState<string[]>([]);
-  const [workspaceDocumentIds, setWorkspaceDocumentIds] = useState<Record<string, string>>({});
   const [searchRequest, setSearchRequest] = useState<SearchRequest | undefined>();
   const [editorAction, setEditorAction] = useState<{ id: number; action: EditorActionName } | undefined>();
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; label: string; items: MenuItem[] } | null>(null);
@@ -382,6 +376,21 @@ export function App() {
     })();
     return () => { mounted = false; };
   }, []);
+
+  // Opening a file from the tree uses handlers declared further down; they run only after render.
+  const {
+    workspace, setWorkspace, setWorkspaceDirectories,
+    openWorkspace, closeWorkspace, openWorkspaceFile, forgetWorkspaceDocument, renderWorkspaceEntries,
+  } = useWorkspaceFolder({
+    sessionReady, documents, setStatus,
+    showDocument: (documentId) => showDocument(documentId),
+    addDocument: (created) => addDocument(created),
+    showFolderPanel: () => {
+      setExplorerTab("folder");
+      setActivePanel("files");
+      setSidebarVisible(true);
+    },
+  });
 
   useEffect(() => {
     if (!sessionReady) return;
@@ -912,104 +921,6 @@ export function App() {
     return () => { disposed = true; stops.forEach((stop) => stop()); };
   }, [desktopShell]);
 
-  const openWorkspace = async () => {
-    if (!sessionReady) { setStatus("Restoring the previous session…"); return; }
-    try {
-      const selected = await open({ multiple: false, directory: true });
-      if (typeof selected !== "string") return;
-      setStatus("Opening workspace…");
-      const openedWorkspace = await executeCommand<WorkspaceSummary>({
-        id: "workspace.open", context: { windowId: "main" }, arguments: { root: selected },
-      });
-      const listing = await executeCommand<WorkspaceDirectory>({
-        id: "workspace.list", context: { windowId: "main" },
-        arguments: { path: "", maxEntries: EXPLORER_ENTRY_LIMIT },
-      });
-      setWorkspace(openedWorkspace);
-      setWorkspaceDirectories({ "": listing });
-      setExpandedDirectories([]);
-      setWorkspaceDocumentIds({});
-      setExplorerTab("folder");
-      setActivePanel("files");
-      setSidebarVisible(true);
-      setStatus(`Opened ${openedWorkspace.name}`);
-    } catch (error: unknown) {
-      setStatus(errorMessage(error, "Could not open workspace"));
-    }
-  };
-
-  const closeWorkspace = async () => {
-    try {
-      await executeCommand({
-        id: "workspace.close", context: { windowId: "main" }, arguments: {},
-      });
-      setWorkspace(null);
-      setWorkspaceDirectories({});
-      setExpandedDirectories([]);
-      setWorkspaceDocumentIds({});
-      setStatus("Workspace closed");
-    } catch (error: unknown) {
-      setStatus(errorMessage(error, "Could not close workspace"));
-    }
-  };
-
-  const toggleWorkspaceDirectory = async (path: string) => {
-    if (expandedDirectories.includes(path)) {
-      setExpandedDirectories((current) => current.filter((entry) => entry !== path));
-      return;
-    }
-    if (!workspaceDirectories[path]
-      && Object.keys(workspaceDirectories).length >= MAX_LOADED_WORKSPACE_DIRECTORIES) {
-      setStatus(`Explorer directory limit (${MAX_LOADED_WORKSPACE_DIRECTORIES}) reached`);
-      return;
-    }
-    setExpandedDirectories((current) => [...current, path]);
-    if (workspaceDirectories[path]) return;
-    try {
-      const listing = await executeCommand<WorkspaceDirectory>({
-        id: "workspace.list", context: { windowId: "main" },
-        arguments: { path, maxEntries: EXPLORER_ENTRY_LIMIT },
-      });
-      setWorkspaceDirectories((current) => ({ ...current, [path]: listing }));
-    } catch (error: unknown) {
-      setExpandedDirectories((current) => current.filter((entry) => entry !== path));
-      setStatus(errorMessage(error, "Could not list folder"));
-    }
-  };
-
-  const openWorkspaceFile = async (entry: WorkspaceEntry) => {
-    const existingId = workspaceDocumentIds[entry.relativePath];
-    if (existingId && documents.some((document) => document.documentId === existingId)) {
-      showDocument(existingId);
-      return;
-    }
-    const expectedPath = workspace
-      ? `${comparablePath(workspace.root)}/${comparablePath(entry.relativePath)}`
-      : null;
-    const restoredDocument = expectedPath ? documents.find(
-      (document) => document.sourcePath && comparablePath(document.sourcePath) === expectedPath,
-    ) : undefined;
-    if (restoredDocument) {
-      setWorkspaceDocumentIds((current) => ({
-        ...current,
-        [entry.relativePath]: restoredDocument.documentId,
-      }));
-      showDocument(restoredDocument.documentId);
-      return;
-    }
-    try {
-      const opened = await executeCommand<DocumentSummary>({
-        id: "workspace.openFile", context: { windowId: "main" },
-        arguments: { path: entry.relativePath },
-      });
-      setWorkspaceDocumentIds((current) => ({ ...current, [entry.relativePath]: opened.documentId }));
-      addDocument(opened);
-      setStatus(`Opened ${entry.name}`);
-    } catch (error: unknown) {
-      setStatus(errorMessage(error, "Could not open workspace file"));
-    }
-  };
-
   /** Opens a file chosen in Places by absolute path, or focuses it when already open. */
   const openPath = async (path: string): Promise<boolean> => {
     const existing = documents.find((document) => document.sourcePath === path);
@@ -1125,9 +1036,7 @@ export function App() {
     setLineChangeOverrides((current) => Object.fromEntries(
       Object.entries(current).filter(([key]) => key !== documentId),
     ));
-    setWorkspaceDocumentIds((current) => Object.fromEntries(
-      Object.entries(current).filter(([, value]) => value !== documentId),
-    ));
+    forgetWorkspaceDocument(documentId);
     return true;
   };
 
@@ -1675,39 +1584,6 @@ export function App() {
   const handleSettingsAction = (action: SettingsMainAction) => {
     setSettingsOpen(false);
     nativeMenuActionRef.current(action);
-  };
-
-  const renderWorkspaceEntries = (path: string, depth = 0): ReactNode => {
-    const directory = workspaceDirectories[path];
-    if (!directory) {
-      return <div className="tree-loading" style={{ paddingLeft: 12 + depth * 14 }}>Loading…</div>;
-    }
-    return <>
-      {directory.entries.map((entry) => {
-        const isDirectory = entry.kind === "directory";
-        const expanded = isDirectory && expandedDirectories.includes(entry.relativePath);
-        return <div key={entry.relativePath}>
-          <button
-            className={`tree-row ${entry.kind}`}
-            type="button"
-            style={{ paddingLeft: 8 + depth * 14 }}
-            disabled={entry.kind === "symlink" || entry.kind === "other"}
-            aria-expanded={isDirectory ? expanded : undefined}
-            title={entry.kind === "symlink" ? "Symlinks are shown but not traversed" : entry.relativePath}
-            onClick={() => {
-              if (isDirectory) void toggleWorkspaceDirectory(entry.relativePath);
-              if (entry.kind === "file") void openWorkspaceFile(entry);
-            }}
-          >
-            <span className="tree-icon" aria-hidden="true">{isDirectory ? (expanded ? "▾" : "▸") : entry.kind === "file" ? "·" : "↗"}</span>
-            <span className="tree-name">{entry.name}</span>
-            {entry.byteLen ? <span className="tree-size">{entry.byteLen}</span> : null}
-          </button>
-          {expanded ? renderWorkspaceEntries(entry.relativePath, depth + 1) : null}
-        </div>;
-      })}
-      {directory.truncated ? <p className="tree-limit">First {EXPLORER_ENTRY_LIMIT} entries shown</p> : null}
-    </>;
   };
 
   const activeTheme = themes.find(({ id }) => id === preferences.theme) ?? BUILT_IN_THEMES[0];
