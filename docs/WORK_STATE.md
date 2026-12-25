@@ -2,9 +2,9 @@
 
 What is true of the repository now. The full history, from M00 to 0.5.2, is in [archive/WORK_STATE_HISTORY.md](archive/WORK_STATE_HISTORY.md); progress by milestone is in [IMPLEMENTATION_TRACKER.md](IMPLEMENTATION_TRACKER.md).
 
-## Nulis 0.7.0 (being prepared, 2026-12-25)
+## Released: Nulis 0.7.0 (2026-12-26)
 
-Branch `release/0.7.0`: [plan 7](IMPROVEMENT_PLAN_7.md), Tree and Raw modes for plist and XML, M56–M59, all accepted by the owner after manual checks on macOS (pull requests #40–#43, merged):
+Tag `v0.7.0` on `58345ca`, the merge of pull request #44 (`release/0.7.0`): [plan 7](IMPROVEMENT_PLAN_7.md), Tree and Raw modes for plist and XML, M56–M59, all accepted by the owner after manual checks on macOS (pull requests #40–#43, merged):
 
 - **M56:** a read-only Tree for property lists and XML (rows from the core, filter, Copy Value and Copy Path). IPC protocol 50.
 - **M57:** editing property lists in Tree, as splices of the text: keys, values, types, add, duplicate, move and delete, each one undo step. IPC protocol 51.
@@ -13,9 +13,9 @@ Branch `release/0.7.0`: [plan 7](IMPROVEMENT_PLAN_7.md), Tree and Raw modes for 
 
 Also since 0.6.0: large files scroll as one surface (the Previous and Next viewport buttons are gone); three new themes by Nulis, Malam, Sunyi and Siang (102 in all); Validate and Beautify on large XML and property lists in linear time; Validate reports characters XML does not allow; selections without gaps between rows and an I-beam while selecting; a crashed language server is no longer reported as running; plugins run on a thread with a 16 MiB stack and report a runtime limit as the failure; React 19, boa_engine 0.22, Rust 1.91 as the minimum, and dependency updates; the desktop's `App.tsx` split into hooks and modules; Help links to headings in other chapters work. Release notes: [release-notes/v0.7.0.md](release-notes/v0.7.0.md).
 
-To fill in after the release: the tag's commit, the CI run and release run numbers, and the cask's `.dmg` hash.
+CI run 51813724341 on `357e630`, the pull request's head, passed all 14 checks; `58345ca` has the same files. On `main`, CI run 51854312467 passed 12 jobs, and **Rust (macos-latest)** was cancelled without a runner (GitHub was short of macOS machines). Release run 51855816669 built, installed, started and published the universal `.dmg`, the Windows installer, the `.deb`, the `.rpm` and `SHA256SUMS.txt`, every job on the first try. `Casks/nulis.rb` pins the published 0.7.0 `.dmg` (`be6cbb84…`, checked against a fresh download). The owner checked the 0.7.0 build by hand on macOS on 2026-12-26: About shows 0.7.0, the Help window's links work, Tree editing with Undo works, and Show in Hex works. Windows and Linux are not yet checked by hand for Tree.
 
-## Released: Nulis 0.6.0 (2026-10-27)
+## Nulis 0.6.0 (2026-10-27)
 
 Tag `v0.6.0`: the terminal's right-click menu (Copy, Paste, Select All, Clear) and a grab pointer while selected text is dragged (branch `feat/drag-pointer-terminal-menu`, merged fast-forward to `main` through pull request #12 and deleted), with fixes since 0.5.4: light themes reach the toolbar controls, panels, title bar and terminal selection; caret placement and Up/Down on wrapped rows; a full-height caret on empty lines; bookmarks on one line only, drawn as a ribbon clear of the fold arrow; no view jump when the editor takes focus back; minimum window sizes on GNOME Wayland; tree-sitter 0.27 parse deadline and the Dependabot updates. IPC protocol 49, unchanged. Release notes: [release-notes/v0.6.0.md](release-notes/v0.6.0.md). Tag `v0.6.0` on `729563d`: CI run 40509704621 passed every job; release run 40509715573 built, installed, started and published the universal `.dmg`, the Windows installer, the `.deb`, the `.rpm` and `SHA256SUMS.txt`. `Casks/nulis.rb` pins the published 0.6.0 `.dmg` (`d38ae8cb…`); `brew style` and the online audit from a local tap found no offenses. Manual checks of these changes on each system are not yet recorded in [PLATFORM_MATRIX.md](PLATFORM_MATRIX.md).
 
@@ -43,7 +43,7 @@ Tag `v0.5.2`: the integrated terminal (resizable panel, the editor's font, a cur
 
 ## Open
 
-- **Owner's checks:** the Windows and Linux checks in [PLATFORM_MATRIX.md](PLATFORM_MATRIX.md), including Tree in 0.7.0. (The online cask audit for 0.6.0 passed.)
+- **Owner's checks:** the Windows and Linux checks in [PLATFORM_MATRIX.md](PLATFORM_MATRIX.md), including Tree in 0.7.0. (The online cask audit of 0.7.0 from a local tap passed.)
 
 ## Verifying a change
 
