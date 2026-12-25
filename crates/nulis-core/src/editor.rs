@@ -1160,6 +1160,7 @@ impl DocumentManager {
         if session.encoding != encoding {
             // The same bytes now read as other text: requests made before are stale.
             session.document.advance_revision();
+            structure::forget_structure_moves(session);
         }
         session.encoding = encoding;
         session.rectangular_selection = None;

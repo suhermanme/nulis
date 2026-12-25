@@ -724,18 +724,15 @@ impl Planner<'_> {
     fn set_value(&self, id: u32, value: &str, format: DataFormat) -> Result<EditPlan, String> {
         let node = self.node(id)?;
         let kind = Self::type_of(&node)?;
+        // Confirming a value as the row shows it changes nothing, however it is
+        // written (CDATA, `&#65;`, `0x1F`, Base64 over several lines). This is
+        // checked first, so a value the file already holds is never refused.
+        if self.holds(&node, kind, value, format) {
+            return Ok(Self::unchanged(&node));
+        }
         let element = Self::scalar_element(kind, value, format)?;
         let spans = self.spans(&node);
         if self.text[spans.value_start..spans.end] == element {
-            return Ok(Self::unchanged(&node));
-        }
-        // An unchanged value written differently stays as it was.
-        if kind != PlistType::Data
-            && kind != PlistType::Boolean
-            && node
-                .value()
-                .is_some_and(|(start, end)| plain_text(&self.text[start..end]) == value)
-        {
             return Ok(Self::unchanged(&node));
         }
         Ok(EditPlan {
@@ -747,6 +744,41 @@ impl Planner<'_> {
             select: Select::Old(node.start()),
             remap: Remap::same(),
         })
+    }
+
+    /// Whether the row already holds `value`, as the row shows it: the same
+    /// text for strings, numbers and dates, the same truth for a Boolean, and
+    /// the same bytes for Data.
+    fn holds(&self, node: &Node, kind: PlistType, value: &str, format: DataFormat) -> bool {
+        let Some((start, end)) = node.value() else {
+            // An empty element (`<string/>`, `<data/>`) holds the empty value.
+            return match kind {
+                PlistType::Data => {
+                    decoded_data(value, format).is_some_and(|bytes| bytes.is_empty())
+                }
+                PlistType::Boolean => false,
+                _ => value.is_empty(),
+            };
+        };
+        let raw = &self.text[start..end];
+        match kind {
+            PlistType::Boolean => {
+                let wanted = match value.trim().to_ascii_lowercase().as_str() {
+                    "true" | "yes" => true,
+                    "false" | "no" => false,
+                    _ => return false,
+                };
+                raw.trim() == if wanted { "true" } else { "false" }
+            }
+            PlistType::Data => match (
+                decoded_data(raw, DataFormat::Base64),
+                decoded_data(value, format),
+            ) {
+                (Some(held), Some(wanted)) => held == wanted,
+                _ => false,
+            },
+            _ => plain_text(raw) == value,
+        }
     }
 
     /// The value as text, to carry over to another type.
@@ -1184,6 +1216,12 @@ fn describe_default(kind: PlistType) -> &'static str {
 }
 
 /// Data typed as Base64 or hex, as the Base64 a property list stores.
+/// The bytes Data text stands for, or `None` when it is not valid.
+fn decoded_data(value: &str, format: DataFormat) -> Option<Vec<u8>> {
+    let base64 = data_base64(value, format).ok()?;
+    base64::Engine::decode(&base64::engine::general_purpose::STANDARD, base64).ok()
+}
+
 fn data_base64(value: &str, format: DataFormat) -> Result<String, String> {
     let compact: String = value.chars().filter(|c| !c.is_whitespace()).collect();
     let engine = base64::engine::general_purpose::STANDARD;

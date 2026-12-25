@@ -1,6 +1,11 @@
 # M57 handover — editing property lists in Tree
 
-Second milestone of `docs/IMPROVEMENT_PLAN_7.md` (ADR-0027), approved by the owner on 2026-12-25 once CI was green on M56 (pull request #40, all 14 checks). Branch `feat/plist-editing-m57`, from `feat/structure-tree-m56` at `f17c590`. Two commits: the core (`feat(core): plist edits in Tree as splices (M57 core)`), then the interface, measurement and docs. Not pushed. The version is unchanged (0.6.0).
+Second milestone of `docs/IMPROVEMENT_PLAN_7.md` (ADR-0027), approved by the owner on 2026-12-25 once CI was green on M56 (pull request #40, all 14 checks). Branch `feat/plist-editing-m57`, rebased onto `feat/structure-tree-m56` at `f780ca7` (the stale-tree fix from the review of pull request #40). Three commits:
+1. The core (`feat(core): plist edits in Tree as splices (M57 core)`).
+2. The interface, measurement and docs.
+3. The stale-tree fix carried into Tree edits (see "Carried from the M56 stale-tree fix" below).
+
+The branch is pushed for review, with no pull request. The version is unchanged (0.6.0).
 
 M57 is the first milestone that changes files. Every Tree edit is a splice of the text: no whole-text replacement and no Beautify. Each edit is one undo step, is checked against the revision it was read at, and is checked to leave a valid property list before anything changes.
 
@@ -70,9 +75,9 @@ M57 is the first milestone that changes files. Every Tree edit is a splice of th
 ## Checks run (macOS, 2026-12-25)
 
 - `cargo fmt --all --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings`: clean.
-- `cargo test --workspace --locked`: 517 passed, 0 failed, 3 ignored (the measurements). That is 18 more than M56.
+- `cargo test --workspace --locked`: 529 passed, 0 failed, 3 ignored (the measurements). That is 24 more than M56 with its fix.
 - `npm run lint` and `npm run typecheck`: clean.
-- Vitest: desktop 32 files, 322 tests (310 before M57); SDK 1 file, 2 tests.
+- Vitest: desktop 32 files, 329 tests (314 on M56 with its fix); SDK 1 file, 2 tests.
 - `npm run frontend:build --workspace @nulis/desktop`: green, with Vite's existing chunk-size warning.
 - `python3 .github/scripts/check-links.py`: 0 broken links.
 
@@ -148,11 +153,11 @@ The owner's list, and where each item is tested.
 
 | | Run 1 | Run 2 | Run 3 |
 | --- | --- | --- | --- |
-| Edit | 43 ms | 42 ms | 43 ms |
-| Edit to updated row | 43 ms | 42 ms | 43 ms |
-| Peak footprint (`/usr/bin/time -l`) | 180.9 MB | 179.5 MB | 179.5 MB |
+| Edit | 43 ms | 45 ms | 43 ms |
+| Edit to updated row | 43 ms | 45 ms | 43 ms |
+| Peak footprint (`/usr/bin/time -l`) | 180.9 MB | 180.7 MB | 180.9 MB |
 
-With `NULIS_MEASURE_EDIT=0` (the same file, tree and reads, without the edit) the peak footprint is 96.0 MB.
+With `NULIS_MEASURE_EDIT=0` (the same file, tree and reads, without the edit) the peak footprint is 96.1 MB. These runs are after the rebase. Before it the numbers were the same within 2 ms and 1.5 MB.
 
 - **Time.** Nearly all of the time is the edit: it builds and checks the index of the edited text. The reads after it take under 1 ms, because that index is cached for the new revision.
 - **Memory.** One edit adds about 84 MB at its peak. That is building the checked index (about what opening Tree costs, see M56) while the current revision's index is still alive, plus the edited text.
@@ -164,6 +169,44 @@ How to run it:
 cargo test -p nulis-core --release --test structure_measure --no-run
 /usr/bin/time -l target/release/build/nulis-core/*/out/structure_measure-* one_tree_edit --ignored --nocapture
 ```
+
+## Carried from the M56 stale-tree fix (2026-12-25)
+
+The review of pull request #40 found that Tree's cached tree could be stale after Reload from Disk, an encoding change or View As. That is fixed on M56 in `f780ca7`. The fix makes the revision change on all three, and keys the cached tree by revision, tree kind and encoding (see the M56 handover). I rebased M57 onto it. The only conflict was the two branches' added tests at the end of `StructureView.test.tsx`, and I kept both. Then the five checks you asked for.
+
+1. **Reload, then edit.** `after_a_reload_an_edit_lands_on_the_right_entry_of_the_new_file`.
+   - The test opens a plist, reads Tree, adds an entry above `Count` outside Nulis, and reloads. `Count` now has another row id.
+   - It then edits `Count` at the new revision. The result is the new file with only that value changed, and one undo gives back the new file's bytes.
+   - This passed as soon as the rebase was done, because the M56 fix covers it.
+2. **An edit prepared before a reload, an encoding change or View As is refused, and changes nothing.**
+   - Test: `an_edit_prepared_before_a_reload_encoding_change_or_view_as_is_refused`.
+   - Each case is refused as a stale revision, and the bytes, revision, unsaved mark and history are compared with a snapshot. View As XML refuses the edit as not a property list; switching back to plist refuses it as stale.
+   - `structure.edit` now carries the tree's full identity into its locked step. There it checks revision, kind and encoding again, and caches the checked tree for the new revision before releasing the lock. Before, the cache was written after the lock, and keyed by revision only.
+   - The test passed after the rebase. The identity check under the lock is a second guard; a test cannot reach it, because the revision changes first.
+3. **Row moves never cross a reload, an encoding change or View As.**
+   - What changed: `forget_structure_moves` clears the recorded moves and drops the remaps kept in the undo and redo entries. Reload, an encoding change and a tree-kind change call it.
+   - What was wrong without it: a remap kept in an undo entry could still be recorded when that Tree edit was undone after an encoding change, and a pane would then apply a remap from before the change. I confirmed this by turning the function off: the test failed there, with the old remap.
+   - What the test checks (`row_moves_never_cross_a_reload_an_encoding_change_or_view_as`), for each of the three changes:
+     - no chain from before the change to after it;
+     - the move list is empty;
+     - an undo after the change records no move;
+     - a pane's rows are found again by the M56 rule.
+   - Bounded and dropped on close: `row_moves_are_bounded_and_dropped_on_close` (80 moves keep the last 64; after closing, the document is unknown). This already passed.
+4. **Editing a long value.**
+   - Rows hold at most 200 characters, with no ellipsis since the M56 fix. The cell editor opens with the full value from `structure.details`.
+   - A value too large to copy (over 1 MiB) is refused with the core's message, and the editor does not open.
+   - Confirming without a change sends no request: the cell editor now reports `changed: false`.
+   - Confirming with a change sends the whole new value.
+   - Tests: the core's `a_long_value_is_edited_from_its_full_text` (260 characters), plus the interface tests "a long value is edited from its whole text; confirming it unchanged sends nothing" and "a value too large to edit in Tree is refused before the editor opens".
+   - The core test already passed. The interface already opened the full value; skipping the request is new.
+5. **Confirming a cell without changing it.**
+   - `set_value` now checks for no change first, before validating, and by meaning:
+     - strings, numbers and dates: the same decoded text;
+     - Booleans: the same truth (`YES` and `<true></true>` included);
+     - Data: the same bytes, whether typed as Base64, hex or across several lines.
+   - Test: `confirming_a_value_written_in_an_unusual_way_changes_nothing`. It covers CDATA with `&#65;&#x42;`, `0x1F`, ` 1.50 ` with spaces, `<true></true>`, Base64 over several lines, the same Data typed as hex, and `YES`. After each, a snapshot shows no edit, no undo step and no unsaved mark.
+   - With the old check the test failed: confirming `<true></true>` rewrote it as `<true/>`. The old check also compared Data by its element text, so multi-line Base64 would have been rewritten on one line. I didn't run that case separately, because the test stops at its first failure.
+   - Interface: "confirming a key or value without a change sends nothing, and Tab still moves on".
 
 ## Differences from the plan
 
@@ -182,6 +225,8 @@ cargo test -p nulis-core --release --test structure_measure --no-run
   - They act only while the Tree grid has focus. The text editor's ⌘D and ⌥↑ are not mounted while Tree shows.
 - **New items.** Add writes an empty string, keyed "New item" (made unique) in a dictionary, and opens its key, or its value in an array. Change its type afterwards with Change Type.
 - **Type labels.** The Type column now shows Integer and Real instead of Number (an M56 label), to match the Change Type choices.
+
+- **Encoding and View As start a new revision** (from the M56 fix). A Raw edit sent at the old revision right after either is refused as stale, like any edit that crossed another change.
 
 ## Not tested
 
@@ -214,9 +259,11 @@ NULIS_MEASURE_WRITE=<folder> target/release/build/nulis-core/*/out/structure_mea
    - start recording a macro and try an edit.
 6. A Data value: open its editor, switch to Hex, type `48 69`, press Enter. Raw should show `SGk=`.
 7. A property list stored as Windows-1252 (the status bar shows the encoding): edit a value to include €. Saving and reopening should keep it.
-8. The 7.94 MiB `big.plist`: edit a value deep in the array. The row should update without a noticeable pause.
-9. Edit, then quit without saving. On the next start, recovery should offer the edited text.
+8. Reload from Disk while Tree shows, after changing the file in another editor. Tree shows the new file, and an edit lands on the right entry. Do the same after changing the encoding, or View As XML and back, from a pane in Raw. Tree reads the document again each time.
+9. A string longer than 200 characters: its row ends with one "…". Enter opens the whole value. Enter again changes nothing (no unsaved mark).
+10. The 7.94 MiB `big.plist`: edit a value deep in the array. The row should update without a noticeable pause.
+11. Edit, then quit without saving. On the next start, recovery should offer the edited text.
 
 ## Next
 
-Stop here for your review and manual check. M58 (XML editing) waits for your approval. Nothing is pushed or merged, and the version is unchanged.
+Stop here for your review and manual check. M58 (XML editing) waits for your approval. `feat/plist-editing-m57` is pushed for review, with no pull request. Nothing is merged, and the version is unchanged.

@@ -457,6 +457,7 @@ impl DocumentManager {
         if tree_kind(&session.capabilities) != before {
             // Tree reads the same bytes as another kind: requests made before are stale.
             session.document.advance_revision();
+            super::structure::forget_structure_moves(session);
         }
         session.indentation =
             self.document_indentation(&session.language_id, session.detected_indent);

@@ -37,6 +37,8 @@ export interface CellCommit {
   format?: "base64" | "hex";
   /** Tab: move on to the next part of the row afterwards. */
   next?: StructureField | null;
+  /** False when the cell holds what it started with: nothing to write. */
+  changed: boolean;
 }
 
 /**
@@ -67,7 +69,7 @@ export function StructureCellEditor({ row, field, initial, fields, onCommit, onC
   const commit = (next: StructureField | null = null) => {
     if (done.current) return;
     done.current = true;
-    onCommit({ field, value: draft, ...(row.kind === "data" && field === "value" ? { format } : {}), next });
+    onCommit({ field, value: draft, ...(row.kind === "data" && field === "value" ? { format } : {}), next, changed: draft !== initial });
   };
   const cancel = () => {
     if (done.current) return;

@@ -23,7 +23,7 @@ test("data can be typed as hex, and the commit says which", () => {
   expect(input).toHaveValue("48 69");
   fireEvent.change(input, { target: { value: "48 69 21" } });
   fireEvent.keyDown(input, { key: "Enter" });
-  expect(onCommit).toHaveBeenCalledWith({ field: "value", value: "48 69 21", format: "hex", next: null });
+  expect(onCommit).toHaveBeenCalledWith({ field: "value", value: "48 69 21", format: "hex", next: null, changed: true });
 });
 
 test("Shift+Tab commits and asks for the cell before; a second blur does not commit again", () => {
@@ -33,5 +33,5 @@ test("Shift+Tab commits and asks for the cell before; a second blur does not com
   fireEvent.keyDown(input, { key: "Tab", shiftKey: true });
   fireEvent.blur(input);
   expect(onCommit).toHaveBeenCalledTimes(1);
-  expect(onCommit).toHaveBeenCalledWith({ field: "value", value: "SGk=", format: "base64", next: "type" });
+  expect(onCommit).toHaveBeenCalledWith({ field: "value", value: "SGk=", format: "base64", next: "type", changed: false });
 });

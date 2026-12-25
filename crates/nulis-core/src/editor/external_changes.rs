@@ -222,6 +222,7 @@ impl DocumentManager {
         session.bookmarks.retain(|offset| *offset <= len);
         session.bookmark_undo = VecDeque::new();
         session.bookmark_redo = VecDeque::new();
+        super::structure::forget_structure_moves(session);
         session.changes = ChangeTracker::default();
         session.navigation_index = SparseNavigationIndex::default();
         // Discarded edits must not come back as a recovery choice.

@@ -196,9 +196,11 @@ export function StructureView({
     }
   };
 
-  const commitCell = (row: StructureRow, { field, value, format, next }: CellCommit) => {
+  const commitCell = (row: StructureRow, { field, value, format, next, changed }: CellCommit) => {
     setEditing(null);
     gridRef.current?.focus({ preventScroll: true });
+    // Confirmed as it was: no request, so no edit, undo step or unsaved mark.
+    if (!changed) { if (next) void startEdit(row, next); return; }
     if (field === "key") void runEdit({ action: "setKey", row: row.id, key: value }, next);
     else if (field === "type") {
       if (value === row.kind) { if (next) void startEdit(row, next); return; }

@@ -63,6 +63,7 @@ class FakeCore {
   redoSteps: FakeStep[] = [];
   edits: StructureEdit[] = [];
   readOnly = false;
+  copyLimit = 1_048_576;
 
   load(value: Value, revision: number) {
     this.revision = revision;
@@ -84,7 +85,9 @@ class FakeCore {
         parent, children: [],
         row: {
           id, kind: current.kind, depth, index, childCount: childValues.length, key,
-          value: "value" in current ? current.value : undefined,
+          // As the core does: a row holds at most 200 characters of its value.
+          value: "value" in current ? current.value.slice(0, 200) : undefined,
+          ...("value" in current && current.value.length > 200 ? { valueTruncated: true } : {}),
           startByte: String(start), endByte: String(start + 5),
         },
       });
@@ -293,7 +296,11 @@ class FakeCore {
           const row = this.nodes[id]!.row;
           steps.unshift(row.key ?? String(row.index));
         }
-        return { revision: String(this.revision), path: `/${steps.join("/")}`, value: this.nodes[args.row as number]!.row.value };
+        let target: Value = this.value;
+        for (const index of this.pathOf(args.row as number)) target = childrenOf(target)[index]!;
+        const value = "value" in target ? target.value : undefined;
+        if (value !== undefined && value.length > this.copyLimit) throw new Error("This value is larger than 1 MiB; edit it in Raw");
+        return { revision: String(this.revision), path: `/${steps.join("/")}`, value };
       }
       default:
         throw new Error(`unexpected command ${request.id}`);
@@ -830,4 +837,64 @@ test("deleting and moving a row above expanded ones keeps them expanded in both 
   await expectPanes(["Root", "Name", "Plugins", "Enabled", "Sizes", "0", "1"], ["Root", "Name", "Plugins", "Sizes", "0", "1"], "Sizes");
   external(() => core.redo());
   await expectPanes(["Root", "Plugins", "Enabled", "Sizes", "0", "1"], ["Root", "Plugins", "Sizes", "0", "1"], "Sizes");
+});
+
+test("a long value is edited from its whole text; confirming it unchanged sends nothing", async () => {
+  const long = "abcdefghij".repeat(26);
+  core.load({ kind: "dictionary", entries: [["Name", { kind: "string", value: long }], ["Count", { kind: "integer", value: "1" }]] }, 0);
+  const { onDocumentChange } = renderPanes();
+  await waitFor(() => expect(paneRow(0, "Root")).toBeDefined());
+  pressIn(0, "ArrowRight");
+  await waitFor(() => expect(paneRow(0, "Name")).toBeDefined());
+  expect(paneRow(0, "Name")!.querySelector(".structure-value")?.textContent).toBe(`${long.slice(0, 200)}…`);
+  fireEvent.mouseDown(paneRow(0, "Name")!, { button: 0 });
+
+  // Unchanged: Enter, then Enter again.
+  pressIn(0, "Enter");
+  let input = await screen.findByRole("textbox", { name: "Value" });
+  expect(input).toHaveValue(long);
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Value" })).toBeNull());
+  expect(core.edits).toEqual([]);
+  expect(vi.mocked(executeCommand).mock.calls.some(([call]) => call.id === "structure.edit")).toBe(false);
+
+  // Changed: the whole new value is sent, never the shortened text or an ellipsis.
+  pressIn(0, "Enter");
+  input = await screen.findByRole("textbox", { name: "Value" });
+  fireEvent.change(input, { target: { value: `${long}!` } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(onDocumentChange).toHaveBeenCalledTimes(1));
+  expect(core.edits).toEqual([{ action: "setValue", row: 1, value: `${long}!` }]);
+  expect(JSON.stringify(core.edits)).not.toContain("…");
+});
+
+test("a value too large to edit in Tree is refused before the editor opens", async () => {
+  const long = "x".repeat(300);
+  core.load({ kind: "dictionary", entries: [["Name", { kind: "string", value: long }]] }, 0);
+  core.copyLimit = 250;
+  const { onStatus } = renderPanes();
+  await waitFor(() => expect(paneRow(0, "Root")).toBeDefined());
+  pressIn(0, "ArrowRight");
+  await waitFor(() => expect(paneRow(0, "Name")).toBeDefined());
+  fireEvent.mouseDown(paneRow(0, "Name")!, { button: 0 });
+  pressIn(0, "Enter");
+  await waitFor(() => expect(onStatus).toHaveBeenCalledWith("This value is larger than 1 MiB; edit it in Raw"));
+  expect(screen.queryByRole("textbox", { name: "Value" })).toBeNull();
+  expect(core.edits).toEqual([]);
+});
+
+test("confirming a key or value without a change sends nothing, and Tab still moves on", async () => {
+  renderPanes();
+  await waitFor(() => expect(paneRow(0, "Root")).toBeDefined());
+  pressIn(0, "ArrowRight");
+  await waitFor(() => expect(paneRow(0, "Name")).toBeDefined());
+  fireEvent.mouseDown(paneRow(0, "Name")!, { button: 0 });
+  pressIn(0, "F2");
+  fireEvent.keyDown(await screen.findByRole("textbox", { name: "Key" }), { key: "Tab" });
+  const type = await screen.findByRole("combobox", { name: "Type" });
+  fireEvent.keyDown(type, { key: "Tab" });
+  fireEvent.keyDown(await screen.findByRole("textbox", { name: "Value" }), { key: "Enter" });
+  await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+  expect(core.edits).toEqual([]);
+  expect(core.revision).toBe(0);
 });

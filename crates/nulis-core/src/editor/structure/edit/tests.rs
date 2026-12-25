@@ -66,11 +66,11 @@ pub(super) fn text(manager: &DocumentManager, id: &DocumentId) -> String {
 /// Everything a refused edit must leave alone.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Snapshot {
-    bytes: Vec<u8>,
-    revision: u64,
-    dirty: bool,
-    can_undo: bool,
-    can_redo: bool,
+    pub(super) bytes: Vec<u8>,
+    pub(super) revision: u64,
+    pub(super) dirty: bool,
+    pub(super) can_undo: bool,
+    pub(super) can_redo: bool,
 }
 
 pub(super) fn snapshot(manager: &DocumentManager, id: &DocumentId) -> Snapshot {

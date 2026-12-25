@@ -11,7 +11,7 @@ use super::super::{
     encode_text, summary, DocumentId, DocumentManager, DocumentSummary, EditorError, EditorSession,
     HistoryDirection, HistoryEntry, MAX_EDIT_BYTES, MAX_TOOL_BYTES,
 };
-use super::{Built, CachedStructure, OffsetMap};
+use super::{session_kind, Built, CachedStructure, Identity, OffsetMap};
 use crate::structure::edit::{self as planner, Planned, Remap, Select, StructureEdit, TextSplice};
 use crate::structure::{StructureIndex, StructureKind, Unavailable};
 use serde::Serialize;
@@ -60,6 +60,20 @@ fn push_move(session: &mut EditorSession, step: StructureMove) {
         session.structure_moves.pop_front();
     }
     session.structure_moves.push_back(step);
+}
+
+/// Forgets how rows moved: after a reload, or when the bytes are read
+/// another way (encoding or tree kind). Rows found before then are matched
+/// again by the M56 rule; no remap from before is ever applied after.
+pub(in crate::editor) fn forget_structure_moves(session: &mut EditorSession) {
+    session.structure_moves.clear();
+    for entry in session
+        .bookmark_undo
+        .iter_mut()
+        .chain(session.bookmark_redo.iter_mut())
+    {
+        entry.structure = None;
+    }
 }
 
 /// After undo or redo: if the step was a Tree edit's, record how rows moved.
@@ -141,7 +155,8 @@ impl DocumentManager {
         expected_revision: u64,
         edit: &StructureEdit,
     ) -> Result<StructureEditResult, EditorError> {
-        let (revision, kind, built) = self.structure(document_id, Some(expected_revision))?;
+        let (identity, kind, built) =
+            self.structure_identified(document_id, Some(expected_revision))?;
         if kind != "plist" {
             return Err(EditorError::Tool(
                 "Tree edits property lists only; switch to Raw to change this document".into(),
@@ -187,34 +202,28 @@ impl DocumentManager {
                 })
             },
         )?;
-        let (result, new_revision, encoding) =
-            self.apply_planned(document_id, revision, &built.offsets, plan)?;
         // The next request reads the tree already built for the check.
-        let offsets = OffsetMap::for_text(encoding, &edited_index.text);
-        if let Ok(mut cache) = self.structure_cache.lock() {
-            cache.insert(
-                document_id.clone(),
-                CachedStructure {
-                    revision: new_revision,
-                    built: Arc::new(Built {
-                        index: Ok(edited_index),
-                        offsets,
-                    }),
-                },
-            );
-        }
-        Ok(result)
+        let offsets = OffsetMap::for_text(identity.encoding, &edited_index.text);
+        let checked = Arc::new(Built {
+            index: Ok(edited_index),
+            offsets,
+        });
+        self.apply_planned(document_id, identity, &built.offsets, plan, checked)
     }
 
     /// Under the lock: checks the revision again, encodes the text, applies
     /// the splices as one undo step, and records how rows moved.
+    /// The checked tree of the result is cached for the new revision while
+    /// the lock is held, so a document closed meanwhile keeps no tree.
     fn apply_planned(
         &self,
         document_id: &DocumentId,
-        revision: u64,
+        identity: Identity,
         offsets: &OffsetMap,
         plan: planner::EditPlan,
-    ) -> Result<(StructureEditResult, u64, crate::editor::TextEncoding), EditorError> {
+        checked: Arc<Built>,
+    ) -> Result<StructureEditResult, EditorError> {
+        let revision = identity.revision;
         let mut sessions = self
             .sessions
             .lock()
@@ -228,6 +237,12 @@ impl DocumentManager {
                 expected: revision,
                 actual,
             });
+        }
+        // Also read the same way as when the edit was planned.
+        if session_kind(session) != Some(identity.kind) || session.encoding != identity.encoding {
+            return Err(EditorError::Tool(
+                "The document's encoding or kind changed; nothing was changed".into(),
+            ));
         }
         let encoding = session.encoding;
         let encode = |text: &str| encode_text(encoding, text);
@@ -270,15 +285,23 @@ impl DocumentManager {
             .selections
             .first()
             .map(|selection| selection.active_byte);
-        Ok((
-            StructureEditResult {
-                document: Some(summary(document_id, session)),
-                confirm: None,
-                select_byte,
-            },
-            new_revision,
-            encoding,
-        ))
+        if let Ok(mut cache) = self.structure_cache.lock() {
+            cache.insert(
+                document_id.clone(),
+                CachedStructure {
+                    identity: Identity {
+                        revision: new_revision,
+                        ..identity
+                    },
+                    built: checked,
+                },
+            );
+        }
+        Ok(StructureEditResult {
+            document: Some(summary(document_id, session)),
+            confirm: None,
+            select_byte,
+        })
     }
 
     fn refuse_read_only(&self, document_id: &DocumentId) -> Result<(), EditorError> {
@@ -326,5 +349,7 @@ impl DocumentManager {
     }
 }
 
+#[cfg(test)]
+mod rereading_tests;
 #[cfg(test)]
 mod tests;
