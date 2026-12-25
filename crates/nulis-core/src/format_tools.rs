@@ -192,6 +192,14 @@ fn find(text: &str, from: usize, needle: &str) -> Option<usize> {
     text.get(from..)?.find(needle).map(|offset| from + offset)
 }
 
+/// `find`, looking only before `end`. Checks inside one construct use it, so
+/// a long document is not searched again for every text run.
+fn find_before(text: &str, from: usize, end: usize, needle: &str) -> Option<usize> {
+    text.get(from..end)?
+        .find(needle)
+        .map(|offset| from + offset)
+}
+
 /// Every `&` must begin a named or numeric reference ending in `;`.
 fn check_references(text: &str, start: usize, end: usize) -> Result<(), ToolError> {
     let bytes = text.as_bytes();
@@ -385,7 +393,7 @@ pub(crate) fn tokenize_xml(text: &str) -> Result<Vec<XmlToken<'_>>, ToolError> {
                 };
                 return fail(message, at);
             }
-            if let Some(bad) = find(text, index, "]]>").filter(|bad| *bad < end) {
+            if let Some(bad) = find_before(text, index, end, "]]>") {
                 return fail("']]>' is not allowed in text", bad);
             }
             check_references(text, index, end)?;
@@ -395,7 +403,7 @@ pub(crate) fn tokenize_xml(text: &str) -> Result<Vec<XmlToken<'_>>, ToolError> {
             let Some(close) = find(text, index + 4, "-->") else {
                 return fail("this comment is never closed with '-->'", index);
             };
-            if let Some(bad) = find(text, index + 4, "--").filter(|bad| *bad < close) {
+            if let Some(bad) = find_before(text, index + 4, close, "--") {
                 return fail("'--' is not allowed inside a comment", bad);
             }
             tokens.push(token(XmlKind::Comment, index, close + 3));
@@ -586,6 +594,7 @@ pub(crate) fn format_xml(text: &str) -> Result<String, ToolError> {
 #[cfg(test)]
 mod tests {
     use super::{format_json, format_xml, validate_json, validate_xml};
+    use std::fmt::Write as _;
 
     #[test]
     fn json_is_validated_with_a_position_and_formatted_without_changing_values() {
@@ -632,7 +641,7 @@ mod tests {
     #[test]
     fn xml_well_formedness_errors_name_the_problem_and_its_position() {
         assert!(validate_xml("<?xml version=\"1.0\"?>\n<!DOCTYPE a [<!ENTITY x \"y>\">]>\n<a b=\"1\" c='2'><!-- n --><b/>t &amp; &#38; &#x26;<![CDATA[<raw>]]></a>\n").is_ok());
-        let cases: [(&str, &str, &str); 14] = [
+        let cases: [(&str, &str, &str); 15] = [
             ("<a><b></a>", "expected </b>", "</a>"),
             ("<a>", "<a> is never closed", "<a>"),
             ("</a>", "no matching start tag", "</a>"),
@@ -645,6 +654,7 @@ mod tests {
             ("<a>fish & chips</a>", "must start an entity", "& chips"),
             ("<a>1 < 2</a>", "must be followed by an element name", "< 2"),
             ("<a><!-- x -- y --></a>", "'--' is not allowed", "-- y"),
+            ("<a>x ]]> y</a>", "']]>' is not allowed in text", "]]> y"),
             ("<a/><?xml version=\"1.0\"?>", "very first thing", "<?xml"),
             ("", "no root element", ""),
         ];
@@ -663,6 +673,28 @@ mod tests {
         }
         assert!(validate_xml("<a b=\"x<y\"/>").is_err());
         assert!(validate_xml("<a><![CDATA[open</a>").is_err());
+        // Each check looks only inside its own text run or comment: what comes
+        // after it does not count against it.
+        assert!(validate_xml("<a>text<![CDATA[x]]></a>").is_ok());
+        assert!(validate_xml("<a><!-- note --><b>--</b></a>").is_ok());
+    }
+
+    #[test]
+    fn xml_checks_take_time_in_proportion_to_the_document() {
+        // Each text run used to be searched to the end of the document.
+        let mut text = String::from("<a>");
+        for item in 0..200_000 {
+            let _ = write!(text, "<b>{item}</b>\n<!-- c -->");
+        }
+        text.push_str("</a>");
+        let started = std::time::Instant::now();
+        assert!(validate_xml(&text).is_ok());
+        // Linear work takes milliseconds; the old search took minutes.
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     #[test]
