@@ -115,6 +115,13 @@ impl Document {
     pub fn table_mut(&mut self) -> &mut PieceTable {
         &mut self.table
     }
+    /// The content state the document is in: each edit makes a new one, and
+    /// undo and redo return to earlier ones. A caller can tell from it
+    /// which edit the next undo or redo applies to.
+    #[must_use]
+    pub fn content_state(&self) -> u64 {
+        self.state
+    }
     #[must_use]
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()

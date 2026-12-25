@@ -1,5 +1,5 @@
 /** Versioned JSON-compatible values mirrored from nulis-core's public IPC DTOs. */
-export const IPC_PROTOCOL_VERSION = 50 as const;
+export const IPC_PROTOCOL_VERSION = 51 as const;
 
 export type ThemeKind = "dark" | "light";
 

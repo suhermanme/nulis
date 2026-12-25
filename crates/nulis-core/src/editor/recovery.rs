@@ -226,6 +226,7 @@ impl DocumentManager {
             bookmark_redo: VecDeque::new(),
             changes,
             navigation_index: SparseNavigationIndex::default(),
+            structure_moves: std::collections::VecDeque::new(),
         };
         let result = summary(&id, &session);
         self.sessions

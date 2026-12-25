@@ -101,6 +101,13 @@ pub(super) fn record_bookmark_edit(session: &mut EditorSession, edits: Vec<(u64,
         }
     }
     let changes = session.changes.apply(&edits);
-    push_bounded_history(&mut session.bookmark_undo, HistoryEntry { edits, changes });
+    push_bounded_history(
+        &mut session.bookmark_undo,
+        HistoryEntry {
+            edits,
+            changes,
+            structure: None,
+        },
+    );
     session.bookmark_redo.clear();
 }

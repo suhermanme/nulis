@@ -6,6 +6,7 @@
 //! and checks the revision on every request. Building walks the tokens with
 //! explicit stacks, so deep nesting cannot overflow the call stack.
 
+pub mod edit;
 mod plist;
 mod xml;
 
@@ -196,7 +197,7 @@ pub struct PathStep {
 #[derive(Debug)]
 pub(crate) struct StructureIndex {
     pub(crate) kind: StructureKind,
-    text: String,
+    pub(crate) text: String,
     nodes: Vec<Node>,
     children: Vec<u32>,
     /// Rows at the top of the tree.

@@ -449,17 +449,29 @@ impl DocumentManager {
         &self,
         document_id: &DocumentId,
         expected_revision: u64,
+        from_revision: Option<u64>,
         paths: &[Vec<PathStep>],
     ) -> Result<StructureResolveResult, EditorError> {
         let (revision, _, built) = self.structure(document_id, Some(expected_revision))?;
         let index = built.index()?;
+        // Tree edits since `from_revision` say exactly where rows went.
+        let moves = match from_revision {
+            Some(from) => self.structure_moves_between(document_id, from, revision)?,
+            None => None,
+        };
         Ok(StructureResolveResult {
             revision,
             rows: paths
                 .iter()
                 .map(|path| {
+                    let mut path = path.clone();
+                    if let Some(moves) = &moves {
+                        if !moves.iter().all(|remap| remap.apply(&mut path)) {
+                            return None;
+                        }
+                    }
                     index
-                        .resolve(path)
+                        .resolve(&path)
                         .and_then(|id| index.row_by_id(id))
                         .map(|row| built.view(row))
                 })
@@ -508,6 +520,10 @@ impl DocumentManager {
             .map(StructureIndex::table_bytes)
     }
 }
+
+mod edit;
+pub use edit::StructureEditResult;
+pub(super) use edit::{record_history_move, StructureMove, StructureStep};
 
 #[cfg(test)]
 mod tests;
