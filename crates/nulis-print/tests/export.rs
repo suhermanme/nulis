@@ -199,6 +199,22 @@ fn installed_fonts_fill_in_characters_the_bundled_font_lacks() {
         assert_eq!(summary.missing_glyphs, 0);
         // The subset is far smaller than any CJK font file.
         assert!(summary.bytes < 2_000_000, "{} bytes", summary.bytes);
+        // The subset numbers its glyphs afresh, so the fallback font maps
+        // CIDs to them; only the bundled regular font (plain text needs no
+        // bold) uses the identity map.
+        let identity = pdf
+            .windows(b"/CIDToGIDMap /Identity".len())
+            .filter(|window| *window == b"/CIDToGIDMap /Identity")
+            .count();
+        assert_eq!(identity, 1);
+        assert!(find(&pdf, b"/CIDToGIDMap ").is_some());
+        if let Ok(directory) = std::env::var("NULIS_PRINT_SAMPLE_DIR") {
+            std::fs::write(
+                std::path::Path::new(&directory).join("sample-fallback.pdf"),
+                &pdf,
+            )
+            .expect("write sample");
+        }
     } else {
         assert_eq!(summary.missing_glyphs, 2);
     }
