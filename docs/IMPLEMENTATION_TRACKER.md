@@ -56,8 +56,7 @@ Plan: `IMPROVEMENT_PLAN_7.md`; decision: ADR-0027 in `DECISIONS.md`. The owner a
 | --- | --- |
 | M56 Read-only tree for plist and XML | Accepted, 2026-12-25, branch `feat/structure-tree-m56` (pull request #40, CI green) |
 | M57 Plist editing | Accepted by the owner after a manual check, 2026-12-25, branch `feat/plist-editing-m57`, pull request #41 |
-| M58 XML editing | Complete, 2026-12-25, branch `feat/xml-editing-m58`; waiting for the owner's manual check |
-| M58 XML editing | Planned |
+| M58 XML editing | Complete, 2026-12-25, branch `feat/xml-editing-m58`; review of `7cb878d` fixed; waiting for the owner's manual check |
 | M59 Binary plist, read-only Tree | Planned |
 
 ### M56 — Read-only tree for plist and XML
@@ -141,7 +140,10 @@ Details: `handover/M57_HANDOVER.md`.
 - Tests: exact bytes, one undo and one redo for attributes and text in both quote characters, with and without `xml:space="preserve"`, CRLF; refusals change nothing; 2 × 300 fixed-seed random edits change only the row's bytes, stay well-formed, read back as typed and undo to the original bytes (30 more seeds tried; two deliberate planner bugs caught).
 - Measurement, release build: one XML edit on the 7.94 MiB sample, to the updated row read again, 40–41 ms; peak footprint 195.6–197.4 MB.
 - Build for the manual check: `~/Desktop/Nulis.app` (0.6.0).
-- Open: the owner's manual check; XML in single-byte encodings; Windows and Linux; screen readers.
+- Open: the owner's manual check; Windows and Linux; screen readers.
+
+**Review of `7cb878d` (2026-12-25):** decisions and display changes accepted. Fixed, each with a test that failed first: kept characters joined into `]]>` (only that `>` becomes `&gt;`), and a raw CR joined to a raw LF in files with mixed line endings (a CR is added so both line breaks count). New: the planner reads the edited value back before applying and refuses if it differs from what was typed; namespace declarations XML Namespaces forbids (an empty `xmlns:prefix`, reserved names) are refused. Tests for namespaced attributes and Windows-1252 XML. The random test runs four fixtures (CRLF, LF + BOM, mixed line endings, Windows-1252), four seeds each, 1,000 steps. 23,191 applied random edits read back with Python's expat: 0 problems. `cargo test --workspace`: 547 passed. One edit: 41–42 ms.
+
 ## Plan 6 (M50–M55) — repository health
 
 Plan: `IMPROVEMENT_PLAN_6.md`, from the 2026-10-26 repository review. Owner's answers are in its §5: delete `tmp/`, Node 24, keep the MSRV, remote Markdown images default to `ask`, DCO sign-off.

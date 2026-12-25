@@ -612,8 +612,10 @@ In XML, Tree edits two things: an **attribute's value**, and the **text of an el
 Only the characters you change are rewritten; the rest of the file stays byte for byte.
 
 - **Attributes** keep their quote character. Only what the value needs is escaped: `&` and `<`, and the quote character itself (`"` as `&quot;` in double quotes, `'` as `&apos;` in single quotes). A tab or line break you type is written as `&#9;` or `&#10;`, because XML would otherwise read it as a space. A tab or line break already written in the value stays as it is unless you change it, and so does a reference such as `&#x41;`.
-- **Text** keeps the spaces and line breaks around it. Rows show text trimmed, and editing changes only the text itself, so the indentation and line breaks before and after it stay. With `xml:space="preserve"` the row shows every space, and you edit them all. A line break you type is written with the file's own line ending; `&` and `<` are escaped, and `>` only where it would follow `]]`.
+- **Text** keeps the spaces and line breaks around it. Rows show text trimmed, and editing changes only the text itself, so the indentation and line breaks before and after it stay. With `xml:space="preserve"` the row shows every space, and you edit them all. A line break you type is written with the file's own line ending; `&` and `<` are escaped, and `>` only where it would follow `]]`, even when the `]]` is made by joining characters already there.
 - An empty element written as `<name></name>` gets its text between the tags.
+- In a file with mixed line endings, XML reads a carriage return directly followed by a line feed as one line break. Where an edit would bring the two together, Nulis adds a carriage return so that each line break still counts.
+- **Namespaces:** attributes such as `xmlns:a`, `a:id` and `xml:lang` are edited by their full names. A namespace declaration keeps a value XML Namespaces allows: `xmlns:a` cannot be emptied, and the reserved `xml` and `xmlns` namespace names cannot be bound to another prefix.
 
 Some rows are edited in Raw. Pressing **Enter** on them explains why and offers **Show in Raw**:
 
@@ -624,7 +626,7 @@ Some rows are edited in Raw. Pressing **Enter** on them explains why and offers 
 - an element written as `<name/>`, which has no text to edit;
 - a value holding a carriage return written as `&#13;`.
 
-Characters XML does not allow are refused, as in a property list, and the reason names the character. Each edit is one undo step, and the file is checked to still be well-formed before anything changes.
+Characters XML does not allow are refused, as in a property list, and the reason names the character. Each edit is one undo step. Before anything changes, Nulis reads the edited value back and refuses the edit if it would not read exactly as typed, and checks that the file is still well-formed.
 
 #### What Tree changes
 

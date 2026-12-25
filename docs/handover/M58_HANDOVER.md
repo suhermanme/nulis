@@ -55,13 +55,16 @@ Scope, as the plan and the owner's message set it: in XML, Tree edits **attribut
 
 ## Checks run (macOS, 2026-12-25)
 
+After the review fixes:
 - `cargo fmt --all --check`: clean.
-- `cargo clippy --workspace --all-targets --locked -- -D warnings`: clean.
-- `cargo test --workspace --locked`: 541 passed, 0 failed, 4 ignored (the measurements). That is 7 more than M57.
+- `cargo clippy --workspace --all-targets -- -D warnings`: clean.
+- `cargo test --workspace`: 547 passed, 0 failed, 4 ignored (the measurements). That is 6 more than at `7cb878d`.
 - `npm run lint` and `npm run typecheck`: clean.
-- Vitest: desktop 32 files, 358 tests (355 on M57); SDK 1 file, 2 tests.
-- `npm run frontend:build --workspace @nulis/desktop`: green.
+- Vitest: desktop 32 files, 358 tests; SDK 1 file, 2 tests. No interface change.
+- `npm run build` (frontend and `tauri build`): green.
 - `python3 .github/scripts/check-links.py`: 0 broken links.
+
+At `7cb878d`: the same checks, with 541 Rust tests.
 
 ## What the tests cover
 
@@ -98,6 +101,8 @@ Interface, `StructureView.test.tsx`. The fake core now also serves XML-shaped ro
 | Edit to updated row | 40 ms | 41 ms | 40 ms |
 | Peak footprint (`/usr/bin/time -l`) | 197.4 MB | 195.7 MB | 195.6 MB |
 
+After the review fixes, three more runs: 42, 42 and 41 ms; peak footprint 197.4, 195.7 and 195.7 MB.
+
 As in M57, nearly all of the time is building and checking the index of the edited text. The reads after it take under 1 ms, because that index is cached. This is the core's share only; IPC and rendering are not timed.
 
 ```text
@@ -110,13 +115,41 @@ cargo test -p nulis-core --release --test structure_measure --no-run
 - The plan says text with a custom entity reference stays read-only. Attribute values with one are read-only too, for the same reason.
 - The plan lists only mixed content for **Show in Raw**. The dialog is offered for every XML row Tree does not edit, with the reason.
 
+## Review of 7cb878d
+
+The owner accepted the four decisions and both display changes on 2026-12-25. Reading 12,000 random edits back with Python's XML parser had found two rare problems. Both are fixed, each with a test that failed first.
+
+**1. Kept characters joined into `]]>`.** The old guard looked only at the first kept character after the changed run, but the `>` can come after a kept `]`. For example, `]x]>` changed to `]]>`, or `a]>b` changed to `]]]>b`. Nulis's own check refused these edits ("would not be well-formed XML").
+- Now `escape_joined_cdata_end` looks at the raw text the edit leaves: the two characters before the replaced run, the new run, and the first two kept characters after it. If a kept `>` now follows `]]`, only that `>` is written as `&gt;`. If it follows the run directly, the run is extended by that one byte. If a kept `]` stands between them, the `>` gets a second splice. The characters in between stay as they are. Both splices are one undo step, as before.
+- Test: `kept_characters_joined_into_cdata_end_get_only_their_gt_escaped`, with both examples from the review and the two cases the old guard handled. It failed on `7cb878d` with "']]>' is not allowed in text".
+
+**2. A raw CR joined to a raw LF.** In a file with mixed line endings, XML reads `CR LF` as one line break. So `a<CR>xb` with `x` replaced by a line break (written as LF) read back as one line break instead of two. The same happened when the text between a lone CR and an LF was deleted, in text and in an attribute (two spaces read as one).
+- Now `keep_line_breaks_apart` adds a carriage return where an edit would bring a raw CR and a raw LF together: `CR CR LF` reads as two line breaks, or two spaces in an attribute. The added CR is in the new run, so no kept byte changes. Where the new run itself ends in a CR (a file whose line ending is CR) and a raw LF follows, an LF is added after it instead.
+- Test: `a_raw_cr_never_joins_a_raw_lf_in_a_file_with_mixed_line_endings`: a line break typed after a lone CR, and the text between a lone CR and an LF deleted, in text and in an attribute, in an LF file; and a typed line break before a raw LF in a CR file. It failed on `7cb878d` (`a\r\nb` instead of `a\r\r\nb`).
+
+**The last guard.** Before an edit is applied, the planner reads the edited value back (`read_back`, with the same reader the planner compares with). It refuses the edit, naming Raw, unless the result reads as the characters kept before the value, then the value exactly as typed, then the characters kept after it. With the CR fix switched off, the guard alone refuses the review's example ("could not write this value so that it reads back as typed"). The unit test `the_last_guard_sees_a_line_break_lost_to_a_raw_cr_before_a_raw_lf` (in `xml.rs`) checks `read_back` itself. The guard does not see `]]>`, which reads the same either way; the well-formedness check catches that.
+
+**Found while checking: namespace declarations.** Python's parser, which reads namespaces, also refused `xmlns:ns=""` after a random edit emptied it: XML Namespaces 1.0 does not let a prefix be undeclared. Nulis's own reader does not check namespaces, so its test did not notice. Tree now refuses, with a reason, a value XML Namespaces forbids: an empty `xmlns:prefix`, `xmlns:xml` bound to anything but its own name, any `xmlns:xmlns`, and the two reserved namespace names bound to another prefix. An empty default `xmlns=""` is still allowed. This is a new refusal; please confirm it. Test: `a_namespace_declaration_keeps_a_value_namespaces_allow` (failed first: the edit was accepted).
+
+**Coverage the review asked for.**
+- `namespaced_attributes_and_elements_are_edited_by_their_full_names`: `ns:id`, `xml:lang`, `xmlns:ns` and the text of `<ns:item>`. The fixture now has that element and a `<mark>a]>b ]x]></mark>`.
+- `windows_1252_xml_is_written_in_its_own_bytes`: text after accented letters (`€` written as byte 0x80) and a single-quoted attribute, read back; a character the encoding cannot store is refused with nothing changed; two undos restore every byte.
+- Both passed the first time. They cover behavior that was already right, so they did not fail first.
+
+**The random test, extended.**
+- Four fixtures: CRLF; LF with a BOM; **mixed line endings** (LF, CRLF and lone CR by turns, with lone CRs and LFs inside text and an attribute; LF comes first, so a typed line break is written as LF); and **Windows-1252**. Each runs four times from seeds derived from the one given, 1,000 steps each.
+- It now compares document bytes (`start_byte`, `end_byte`), not offsets in the decoded text, so it holds in Windows-1252.
+- Two new kinds of step aim at joins: a line break added after a line break or space, or the text up to the next one removed; and a `]` brought before a `]>`, by inserting one or removing the text since an earlier `]`.
+- A refusal by the last guard fails the test, as one by the editor's own check does.
+- Planted bugs: with the `]]>` fix switched off, the default seed fails (CRLF, run 0, step 192). With the CR fix and the guard switched off, it fails (mixed line endings, run 1, step 81). Before the new kinds of step, 20 seeds of 1,000 steps caught the old planner's line-break problem only twice. 30 other seeds pass with the fixed planner.
+
+**Read back with Python.** I wrote every applied edit of four seeds to files (with a temporary change to the test, not committed) and read each before and after file with Python's expat, with namespaces on. 23,191 edits: every file parses, exactly the edited row's value changed, and it reads as typed, with the spaces around trimmed text kept. Windows-1252 files are included. Before the namespace refusal, 288 of the first 11,543 failed with "must not undeclare prefix", and nothing else failed.
+
 ## Not tested
 
 - The app by hand. Your manual check is the acceptance.
-- XML in Windows-1252 or another single-byte encoding. The offsets go through the same `OffsetMap` as M57's plist edits, and that is tested for plists, but there is no XML test in that encoding.
-- Namespaced attributes beyond the name as written (`xlink:href`): they are edited like any attribute, but no test covers one.
-- A real XML parser reading the results. The random test checks well-formedness with Nulis's own tokenizer and reads values back with Nulis's reader; M57's review checked plist edits with Python's parser, and this was not repeated for XML.
 - Windows and Linux by hand, and screen readers.
+- XML parsers other than Python's expat (see "Review of 7cb878d").
 
 ## Trying it by hand
 

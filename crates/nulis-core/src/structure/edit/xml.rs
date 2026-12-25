@@ -8,7 +8,7 @@
 //! and line breaks, and the spaces around trimmed text that the user did not
 //! touch stay as written, and the attribute keeps its quote character.
 
-use super::{document_newline, EditPlan, Remap, Select, StructureEdit, TextSplice};
+use super::{apply_to_text, document_newline, EditPlan, Remap, Select, StructureEdit, TextSplice};
 use crate::format_tools::is_xml_char;
 use crate::structure::{
     has_custom_entity, read_units, Node, RowKind, StructureIndex, Unit, XML_SPACES,
@@ -32,11 +32,11 @@ pub(super) fn plan(index: &StructureIndex, edit: &StructureEdit) -> Result<EditP
     let attribute = node.kind == RowKind::Attribute;
     let units =
         read_units(&text[start..end], start, attribute).ok_or_else(|| entity_reason(node.kind))?;
-    if let Some(bad) = value.chars().find(|character| !is_xml_char(*character)) {
-        return Err(format!(
-            "The text contains U+{:04X}, a character XML does not allow; nothing was changed",
-            u32::from(bad)
-        ));
+    if attribute {
+        let name = node.key().map_or("", |(from, to)| &text[from..to]);
+        refuse_value(value, Some(name))?;
+    } else {
+        refuse_value(value, None)?;
     }
     // The characters shown: all of them, or the text without the spaces around it.
     let is_space = |unit: &Unit| {
@@ -62,7 +62,7 @@ pub(super) fn plan(index: &StructureIndex, edit: &StructureEdit) -> Result<EditP
     let old: Vec<char> = units[low..high].iter().map(|unit| unit.character).collect();
     let new: Vec<char> = value.chars().collect();
     let prefix = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
-    let mut suffix = old[prefix..]
+    let suffix = old[prefix..]
         .iter()
         .rev()
         .zip(new[prefix..].iter().rev())
@@ -75,22 +75,9 @@ pub(super) fn plan(index: &StructureIndex, edit: &StructureEdit) -> Result<EditP
             remap: Remap::same(),
         });
     }
-    // What is read just before the changed run, for `]]>` in text.
-    let mut before: Vec<char> = units[..low + prefix]
-        .iter()
-        .map(|unit| unit.character)
-        .collect();
-    before.extend(&new[prefix..new.len() - suffix]);
-    // `]]>` cannot stand in text: a raw `>` kept after a new `]]` is rewritten too.
-    if !attribute && suffix > 0 {
-        let kept = units[high - suffix];
-        if &text[kept.start..kept.end] == ">" && before.ends_with(&[']', ']']) {
-            suffix -= 1;
-        }
-    }
     let boundary = |at: usize| units.get(at).map_or(end, |unit| unit.start);
     let inserted = &new[prefix..new.len() - suffix];
-    let written = if attribute {
+    let mut written = if attribute {
         escape_attribute(inserted, text.as_bytes()[start - 1])
     } else {
         let lead: Vec<char> = units[..low + prefix]
@@ -101,15 +88,135 @@ pub(super) fn plan(index: &StructureIndex, edit: &StructureEdit) -> Result<EditP
             .collect();
         escape_text(inserted, &lead, document_newline(text))
     };
+    let from = boundary(low + prefix);
+    let to = boundary(high - suffix);
+    keep_line_breaks_apart(&text[..from], &mut written, &text[to..]);
+    let mut splices = vec![TextSplice {
+        start: from,
+        end: to,
+        text: written,
+    }];
+    if !attribute {
+        escape_joined_cdata_end(text, end, &mut splices);
+    }
+    // The last guard: the value must read back exactly as typed, with every
+    // character around it read as before.
+    let expected: Vec<char> = units[..low]
+        .iter()
+        .map(|unit| unit.character)
+        .chain(new.iter().copied())
+        .chain(units[high..].iter().map(|unit| unit.character))
+        .collect();
+    if read_back(text, start, end, &splices, attribute).as_deref() != Some(&expected[..]) {
+        return Err(
+            "Nulis could not write this value so that it reads back as typed; nothing was changed. Edit it in Raw"
+                .to_owned(),
+        );
+    }
     Ok(EditPlan {
-        splices: vec![TextSplice {
-            start: boundary(low + prefix),
-            end: boundary(high - suffix),
-            text: written,
-        }],
+        splices,
         select: Select::Old(node.start()),
         remap: Remap::same(),
     })
+}
+
+/// `]]>` cannot stand in text: a kept raw `>` that the edit puts after
+/// `]]` is written as `&gt;`, and nothing else around it changes. `end` is
+/// where the value ends; `splices` holds the one planned splice.
+fn escape_joined_cdata_end(text: &str, end: usize, splices: &mut Vec<TextSplice>) {
+    let (from, to) = (splices[0].start, splices[0].end);
+    let joined = |kept: usize| {
+        let mut tail: Vec<u8> = text.as_bytes()[from.saturating_sub(2)..from].to_vec();
+        tail.extend(splices[0].text.as_bytes());
+        tail.extend(&text.as_bytes()[to..kept]);
+        tail.ends_with(b"]]")
+    };
+    let after = &text.as_bytes()[to..end];
+    if after.first() == Some(&b'>') && joined(to) {
+        splices[0].text.push_str("&gt;");
+        splices[0].end = to + 1;
+    } else if after.starts_with(b"]>") && joined(to + 1) {
+        splices.push(TextSplice {
+            start: to + 1,
+            end: to + 2,
+            text: "&gt;".to_owned(),
+        });
+    }
+}
+
+/// XML reads a raw CR directly before a raw LF as one line break. Where an
+/// edit would bring them together, a CR is added so that each still counts:
+/// `CR CR LF` reads as two line breaks (or two spaces in an attribute).
+fn keep_line_breaks_apart(before: &str, written: &mut String, after: &str) {
+    if written.ends_with('\r') && after.starts_with('\n') {
+        written.push('\n');
+    }
+    if before.ends_with('\r') && written.chars().chain(after.chars()).next() == Some('\n') {
+        written.insert(0, '\r');
+    }
+}
+
+/// The characters of the value from `start` to `end` after the splices, as
+/// XML reads them.
+fn read_back(
+    text: &str,
+    start: usize,
+    end: usize,
+    splices: &[TextSplice],
+    attribute: bool,
+) -> Option<Vec<char>> {
+    let shifted: Vec<TextSplice> = splices
+        .iter()
+        .map(|splice| TextSplice {
+            start: splice.start - start,
+            end: splice.end - start,
+            text: splice.text.clone(),
+        })
+        .collect();
+    let edited = apply_to_text(&text[start..end], &shifted);
+    let units = read_units(&edited, 0, attribute)?;
+    Some(units.into_iter().map(|unit| unit.character).collect())
+}
+
+/// Refuses a character XML does not allow, and, for an attribute named
+/// `name`, a namespace declaration XML Namespaces does not allow.
+fn refuse_value(value: &str, name: Option<&str>) -> Result<(), String> {
+    if let Some(bad) = value.chars().find(|character| !is_xml_char(*character)) {
+        return Err(format!(
+            "The text contains U+{:04X}, a character XML does not allow; nothing was changed",
+            u32::from(bad)
+        ));
+    }
+    match name.and_then(|name| namespace_problem(name, value)) {
+        Some(reason) => Err(reason.to_owned()),
+        None => Ok(()),
+    }
+}
+
+/// Why XML Namespaces 1.0 would refuse this value for a namespace
+/// declaration, if it would.
+fn namespace_problem(name: &str, value: &str) -> Option<&'static str> {
+    const XML_NAMESPACE: &str = "http://www.w3.org/XML/1998/namespace";
+    const XMLNS_NAMESPACE: &str = "http://www.w3.org/2000/xmlns/";
+    let prefix = match name.strip_prefix("xmlns") {
+        Some("") => None,
+        Some(rest) => Some(rest.strip_prefix(':')?),
+        None => return None,
+    };
+    match prefix {
+        Some("xml") if value != XML_NAMESPACE => {
+            Some("The xml prefix is bound to its own namespace and cannot be changed")
+        }
+        Some("xml") => None,
+        Some("xmlns") => Some("The xmlns prefix cannot be declared in XML namespaces"),
+        _ if value == XML_NAMESPACE || value == XMLNS_NAMESPACE => {
+            Some("That namespace name is reserved for the xml and xmlns prefixes")
+        }
+        Some(_) if value.is_empty() => Some(
+            "A namespace prefix cannot be undeclared in XML 1.0, so its namespace cannot be empty",
+        ),
+        _ => None,
+    }
 }
 
 /// The span of a row's value, or why Tree does not edit it.
@@ -212,4 +319,44 @@ fn escape_text(characters: &[char], lead: &[char], newline: &str) -> String {
         last = [last[1], Some(*character)];
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{read_back, TextSplice};
+
+    #[test]
+    fn the_last_guard_sees_a_line_break_lost_to_a_raw_cr_before_a_raw_lf() {
+        // `a CR x b` with `x` replaced by a raw LF reads as one line break, not two.
+        let text = "<a>a\rxb</a>";
+        let joined = TextSplice {
+            start: 5,
+            end: 6,
+            text: "\n".to_owned(),
+        };
+        let read = read_back(text, 3, 7, &[joined], false).expect("read");
+        assert_eq!(read.iter().collect::<String>(), "a\nb");
+        // With a CR added, both are read.
+        let apart = TextSplice {
+            start: 5,
+            end: 6,
+            text: "\r\n".to_owned(),
+        };
+        let read = read_back(text, 3, 7, &[apart], false).expect("read");
+        assert_eq!(read.iter().collect::<String>(), "a\n\nb");
+        // In an attribute, each is a space.
+        let read = read_back(
+            "<a v=\"p\rq\nr\">",
+            6,
+            11,
+            &[TextSplice {
+                start: 8,
+                end: 9,
+                text: String::new(),
+            }],
+            true,
+        )
+        .expect("read");
+        assert_eq!(read.iter().collect::<String>(), "p r");
+    }
 }
