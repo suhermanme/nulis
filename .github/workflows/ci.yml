@@ -5,13 +5,19 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # Weekly, before Dependabot opens its PRs (Mondays): a new stable Rust or a
+  # new advisory can break main with no commit, and every PR would inherit it.
+  schedule:
+    - cron: "0 3 * * 1"
 
 permissions:
   contents: read
 
 # A newer push to the same branch or pull request replaces the run in progress.
+# The weekly run has a group of its own, so it and a push to main never cancel
+# each other.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'schedule' && 'weekly' || 'push' }}
   cancel-in-progress: true
 
 env:

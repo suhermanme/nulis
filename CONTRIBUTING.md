@@ -26,7 +26,7 @@ npm run dev        # the app with live reload
 
 ## Testing and quality checks
 
-These are the checks CI runs on every push to `main` and every pull request ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)). All must pass before a change is merged. CI also builds an installable bundle on macOS, Windows, and Linux, runs the document fuzzer for a minute, runs a large-file smoke benchmark, and checks dependencies for known advisories.
+These are the checks CI runs on every push to `main`, every pull request, and weekly on `main` (so a new stable Rust or a new advisory shows up before Dependabot's PRs do) ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)). All must pass before a change is merged. CI also builds an installable bundle on macOS, Windows, and Linux, runs the document fuzzer for a minute, runs a large-file smoke benchmark, and checks dependencies for known advisories.
 
 ```sh
 # Rust
