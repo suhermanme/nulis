@@ -4,8 +4,10 @@
 //! The bundled fonts are embedded whole. A fallback font is embedded as a
 //! subset holding only the glyphs used, because system fonts with large
 //! character sets are tens of megabytes. Only fonts with TrueType outlines
-//! are used as fallbacks: they embed as `FontFile2` with the same glyph
-//! numbering, which `subsetter` keeps. Color fonts (emoji) are skipped.
+//! are used as fallbacks: they embed as `FontFile2`. `subsetter` numbers the
+//! subset's glyphs afresh, so the pages keep the font's own glyph numbers as
+//! CIDs and a `CIDToGIDMap` stream maps them to the subset's. Color fonts
+//! (emoji) are skipped.
 //! Text is drawn one glyph per character without shaping, so scripts that
 //! need shaping (Arabic, Indic, Javanese) do not print correctly.
 
@@ -50,6 +52,9 @@ pub(crate) struct FontRefs {
     descriptor: Ref,
     file: Ref,
     to_unicode: Ref,
+    /// The `CIDToGIDMap` stream of a subset font; `None` for a font embedded
+    /// whole, whose CIDs are its glyph numbers.
+    cid_to_gid: Option<Ref>,
 }
 
 impl FontRefs {
@@ -60,7 +65,16 @@ impl FontRefs {
             descriptor: Ref::new(first + 2),
             file: Ref::new(first + 3),
             to_unicode: Ref::new(first + 4),
+            cid_to_gid: None,
         }
+    }
+
+    /// The references of a subset font: those of [`Self::starting_at`] and
+    /// the one after them for its `CIDToGIDMap`.
+    pub(crate) const fn subset_starting_at(first: i32) -> Self {
+        let mut refs = Self::starting_at(first);
+        refs.cid_to_gid = Some(Ref::new(first + 5));
+        refs
     }
 }
 
@@ -209,7 +223,7 @@ impl EmbeddedFont {
     /// font file (compressed; subset for a fallback font), and the map from
     /// glyphs back to text.
     pub(crate) fn write(&self, chunks: &mut ObjectSink<'_>) -> Result<(), PrintError> {
-        let file = self.font_file()?;
+        let (file, cid_to_gid) = self.font_file()?;
         let scale = |value: i16| f32::from(value) * 1000.0 / self.units;
         let name = Name(self.name.as_bytes());
 
@@ -228,8 +242,11 @@ impl EmbeddedFont {
             .base_font(name)
             .system_info(SYSTEM_INFO)
             .font_descriptor(self.refs.descriptor)
-            .default_width(f32::from(self.advance) * 1000.0 / self.units)
-            .cid_to_gid_map_predefined(Name(b"Identity"));
+            .default_width(f32::from(self.advance) * 1000.0 / self.units);
+        match (self.refs.cid_to_gid, &cid_to_gid) {
+            (Some(map), Some(_)) => cid.cid_to_gid_map_stream(map),
+            _ => cid.cid_to_gid_map_predefined(Name(b"Identity")),
+        };
         if !self.monospace {
             let mut widths = cid.widths();
             for (glyph, (_, advance)) in &self.used {
@@ -284,24 +301,32 @@ impl EmbeddedFont {
         chunk
             .cmap(self.refs.to_unicode, &cmap)
             .system_info(SYSTEM_INFO);
-        chunks.write(&chunk)
+        chunks.write(&chunk)?;
+
+        if let (Some(map), Some(bytes)) = (self.refs.cid_to_gid, cid_to_gid) {
+            let compressed = miniz_oxide::deflate::compress_to_vec_zlib(&bytes, 6);
+            let mut chunk = Chunk::new();
+            chunk.stream(map, &compressed).filter(Filter::FlateDecode);
+            chunks.write(&chunk)?;
+        }
+        Ok(())
     }
 
-    fn font_file(&self) -> Result<Vec<u8>, PrintError> {
+    /// The font file to embed and, for a subset, its `CIDToGIDMap` bytes.
+    fn font_file(&self) -> Result<(Vec<u8>, Option<Vec<u8>>), PrintError> {
         match self.data {
-            FontData::Bundled(data) => Ok(data.to_vec()),
+            FontData::Bundled(data) => Ok((data.to_vec(), None)),
             FontData::System(id) => {
-                let mut glyphs: Vec<u16> = self.used.keys().copied().collect();
-                glyphs.insert(0, 0);
-                system_fonts()
+                let glyphs: Vec<u16> = self.used.keys().copied().collect();
+                let remapper = subsetter::GlyphRemapper::new_from_glyphs_sorted(&glyphs);
+                let file = system_fonts()
                     .db
-                    .with_face_data(id, |data, index| {
-                        subsetter::subset(data, index, subsetter::Profile::pdf(&glyphs))
-                    })
+                    .with_face_data(id, |data, index| subsetter::subset(data, index, &remapper))
                     .ok_or_else(|| {
                         PrintError::Font(format!("{} is no longer installed", self.name))
                     })?
-                    .map_err(|error| PrintError::Font(format!("{}: {error:?}", self.name)))
+                    .map_err(|error| PrintError::Font(format!("{}: {error:?}", self.name)))?;
+                Ok((file, Some(cid_to_gid_map(&glyphs, &remapper))))
             }
         }
     }
@@ -459,7 +484,7 @@ impl FontSet {
                 return Ok(None);
             }
             let first = refs.allocate()?;
-            for _ in 0..4 {
+            for _ in 0..5 {
                 refs.allocate()?;
             }
             let (id, post_script_name) = &system_fonts().candidates[candidate];
@@ -473,7 +498,7 @@ impl FontSet {
                         EmbeddedFont::from_face(
                             FontData::System(*id),
                             name,
-                            FontRefs::starting_at(first.get()),
+                            FontRefs::subset_starting_at(first.get()),
                             resource,
                             &face,
                             false,
@@ -495,6 +520,20 @@ impl FontSet {
     }
 }
 
+/// A `CIDToGIDMap` stream's bytes: for each CID (the font's own glyph
+/// number) up to the largest used, the subset's glyph number as two big-endian
+/// bytes; CIDs not used map to glyph 0.
+fn cid_to_gid_map(glyphs: &[u16], remapper: &subsetter::GlyphRemapper) -> Vec<u8> {
+    let last = glyphs.iter().copied().max().unwrap_or(0);
+    let mut bytes = vec![0; (usize::from(last) + 1) * 2];
+    for &glyph in glyphs {
+        let new = remapper.get(glyph).unwrap_or(0).to_be_bytes();
+        let at = usize::from(glyph) * 2;
+        bytes[at..at + 2].copy_from_slice(&new);
+    }
+    bytes
+}
+
 /// A subset font's PDF name: a six-letter tag, `+`, and its PostScript name.
 fn subset_name(number: usize, post_script_name: &str) -> String {
     let letter = char::from(b'A' + u8::try_from(number % 26).unwrap_or(0));
@@ -512,7 +551,7 @@ fn subset_name(number: usize, post_script_name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::subset_name;
+    use super::{cid_to_gid_map, subset_name};
 
     #[test]
     fn subset_names_have_a_tag_and_a_clean_postscript_name() {
@@ -522,5 +561,16 @@ mod tests {
             "NULISC+HiraginoSansGBW3"
         );
         assert_eq!(subset_name(1, "∅"), "NULISB+Fallback");
+    }
+
+    #[test]
+    fn the_cid_to_gid_map_sends_each_used_glyph_to_its_subset_number() {
+        let glyphs = [7, 3];
+        let remapper = subsetter::GlyphRemapper::new_from_glyphs_sorted(&glyphs);
+        // .notdef stays 0, then the used glyphs in ascending order: 3 → 1, 7 → 2.
+        assert_eq!(
+            cid_to_gid_map(&glyphs, &remapper),
+            [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2]
+        );
     }
 }
