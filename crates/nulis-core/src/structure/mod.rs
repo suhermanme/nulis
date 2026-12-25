@@ -21,7 +21,8 @@ pub(crate) const MAX_DEPTH: usize = 1_000;
 pub(crate) const MAX_PAGE_ROWS: usize = 500;
 /// The most matches a filter returns.
 pub(crate) const MAX_FILTER_MATCHES: usize = 2_000;
-/// The most characters of a value a row shows; longer values end with "…".
+/// The most characters of a value a row shows. A longer value is cut there
+/// and marked `value_truncated`; the interface adds the ellipsis.
 const MAX_SHOWN_CHARS: usize = 200;
 /// The most characters of one value the filter looks at.
 const MAX_FILTER_SCAN_CHARS: usize = 4_096;
@@ -408,7 +409,7 @@ impl StructureIndex {
                 let mut chars = full.chars();
                 let shown: String = chars.by_ref().take(MAX_SHOWN_CHARS).collect();
                 let cut = chars.next().is_some();
-                (Some(if cut { format!("{shown}…") } else { shown }), cut)
+                (Some(shown), cut)
             }
             None => (None, false),
         };

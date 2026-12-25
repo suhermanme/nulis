@@ -22,6 +22,7 @@ interface FakeNode { row: StructureRow; parent: number | null; children: number[
 class FakeCore {
   revision = 0;
   available = true;
+  kind: "plist" | "xml" = "plist";
   nodes: FakeNode[] = [];
   roots: number[] = [];
 
@@ -71,7 +72,7 @@ class FakeCore {
     switch (request.id) {
       case "structure.state":
         return this.available
-          ? { revision: String(this.revision), kind: "plist", available: true, rootCount: this.roots.length, rowCount: this.nodes.length }
+          ? { revision: String(this.revision), kind: this.kind, available: true, rootCount: this.roots.length, rowCount: this.nodes.length }
           : { revision: String(this.revision), kind: "plist", available: false, reason: "line 2: expected a value", problemByte: "12", rootCount: 0, rowCount: 0 };
       case "structure.children": {
         this.check(args.expectedRevision);
@@ -364,4 +365,56 @@ test("with the caret outside every row, Tree starts on the first row", async () 
   caret = "9999";
   renderTree();
   await waitFor(() => expect(row("Root")).toHaveAttribute("aria-selected", "true"));
+});
+
+const stateReads = () => vi.mocked(executeCommand).mock.calls.filter(([request]) => request.id === "structure.state").length;
+const rerenderWith = (view: ReturnType<typeof renderTree>, document: DocumentSummary) => {
+  view.rerender(<StructureView document={document} active onStatus={view.onStatus} onChooseMode={view.onChooseMode}
+    onShowInRaw={view.onShowInRaw} onUnavailable={view.onUnavailable} />);
+};
+const nameValue = () => row("Name")?.querySelector(".structure-value")?.textContent;
+
+test("a reload while Tree shows reads the new file", async () => {
+  const view = renderTree();
+  await waitFor(() => expect(row("Root")).toBeDefined());
+  press("ArrowRight");
+  await waitFor(() => expect(nameValue()).toBe("Nulis"));
+  // The file changed outside and was reloaded: the core continues the revision.
+  core.load({ kind: "dictionary", entries: [["Name", { kind: "string", value: "Changed outside" }], ...(SETTINGS.kind === "dictionary" ? SETTINGS.entries.slice(1) : [])] }, 1);
+  rerenderWith(view, summary("1"));
+  await waitFor(() => expect(nameValue()).toBe("Changed outside"));
+  expect(row("Root")).toHaveAttribute("aria-expanded", "true");
+});
+
+test("an encoding change reads the tree again, even if the revision were the same", async () => {
+  const view = renderTree();
+  await waitFor(() => expect(row("Root")).toBeDefined());
+  press("ArrowRight");
+  await waitFor(() => expect(nameValue()).toBe("Nulis"));
+  const reads = stateReads();
+  core.load({ kind: "dictionary", entries: [["Name", { kind: "string", value: "CafÃ©" }], ...(SETTINGS.kind === "dictionary" ? SETTINGS.entries.slice(1) : [])] }, 0);
+  rerenderWith(view, { ...summary("0"), encoding: "windows1252" } as DocumentSummary);
+  await waitFor(() => expect(nameValue()).toBe("CafÃ©"));
+  expect(stateReads()).toBeGreaterThan(reads);
+});
+
+test("View As another tree kind reads the tree again as that kind", async () => {
+  const view = renderTree();
+  await waitFor(() => expect(row("Root")).toBeDefined());
+  expect(screen.getByText("Key")).toBeInTheDocument();
+  core.kind = "xml";
+  core.load(SETTINGS, 1);
+  rerenderWith(view, { ...summary("1"), languageId: "xml", capabilities: { structure: { kind: "xml", defaultMode: "raw" } } } as DocumentSummary);
+  await waitFor(() => expect(screen.getByText("Name")).toBeInTheDocument());
+  expect(screen.queryByText("Key")).toBeNull();
+});
+
+test("a shortened value ends with one ellipsis", async () => {
+  const long = "x".repeat(200);
+  core.load({ kind: "dictionary", entries: [["Name", { kind: "string", value: long }]] }, 0);
+  core.nodes[1]!.row.valueTruncated = true;
+  renderTree();
+  await waitFor(() => expect(row("Root")).toBeDefined());
+  press("ArrowRight");
+  await waitFor(() => expect(nameValue()).toBe(`${long}…`));
 });

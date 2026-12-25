@@ -238,3 +238,159 @@ fn a_document_without_a_tree_view_is_refused() {
         Err(EditorError::Tool(_))
     ));
 }
+
+fn first_values(manager: &DocumentManager, id: &super::super::DocumentId) -> Vec<Option<String>> {
+    let state = manager.structure_state(id).expect("state");
+    assert!(state.available, "{state:?}");
+    let top = manager
+        .structure_children(id, state.revision, None, 0, 10)
+        .expect("top");
+    manager
+        .structure_children(id, state.revision, Some(top.rows[0].row.id), 0, 10)
+        .expect("rows")
+        .rows
+        .into_iter()
+        .map(|row| row.row.value)
+        .collect()
+}
+
+#[test]
+fn a_reload_shows_the_new_file() {
+    let root = tempfile::tempdir().expect("root");
+    let manager = DocumentManager::new(root.path().join("sessions"));
+    let path = root.path().join("a.plist");
+    fs::write(&path, PLIST).expect("write");
+    let id = manager.open_file(&path).expect("open").document_id;
+    assert_eq!(first_values(&manager, &id)[0].as_deref(), Some("Nulis"));
+    fs::write(&path, PLIST.replace("Nulis", "Changed outside")).expect("write");
+    manager.reload(&id, false).expect("reload");
+    assert_eq!(
+        first_values(&manager, &id)[0].as_deref(),
+        Some("Changed outside")
+    );
+}
+
+#[test]
+fn an_encoding_change_rebuilds_the_tree() {
+    let root = tempfile::tempdir().expect("root");
+    let manager = DocumentManager::new(root.path().join("sessions"));
+    let id = open(&manager, "a.plist", &PLIST.replace("Nulis", "Café"));
+    assert_eq!(first_values(&manager, &id)[0].as_deref(), Some("Café"));
+    manager
+        .set_encoding(&id, TextEncoding::Windows1252)
+        .expect("encoding");
+    assert_eq!(first_values(&manager, &id)[0].as_deref(), Some("CafÃ©"));
+}
+
+#[test]
+fn a_language_change_rebuilds_the_tree() {
+    let root = tempfile::tempdir().expect("root");
+    let manager = DocumentManager::new(root.path().join("sessions"));
+    let id = open(&manager, "a.plist", PLIST);
+    let before = manager.structure_state(&id).expect("state");
+    manager.set_language(&id, "xml").expect("language");
+    let after = manager.structure_state(&id).expect("state");
+    assert_eq!(after.kind, "xml");
+    assert_ne!(after.row_count, before.row_count);
+}
+
+#[test]
+fn a_reload_never_reuses_a_revision_and_a_request_from_before_it_is_stale() {
+    let root = tempfile::tempdir().expect("root");
+    let manager = DocumentManager::new(root.path().join("sessions"));
+    let path = root.path().join("a.plist");
+    fs::write(&path, PLIST).expect("write");
+    let opened = manager.open_file(&path).expect("open");
+    let id = opened.document_id;
+    let before = manager.structure_state(&id).expect("state");
+    assert_eq!(before.revision, 0);
+    fs::write(&path, PLIST.replace("Nulis", "Changed outside")).expect("write");
+    let reloaded = manager.reload(&id, false).expect("reload");
+    assert!(
+        reloaded.revision > before.revision,
+        "a reload starts a new revision"
+    );
+    assert!(!reloaded.dirty, "a reloaded document is clean");
+    assert!(
+        manager.undo(&id).expect("undo").revision == reloaded.revision,
+        "a reload leaves nothing to undo"
+    );
+    assert!(matches!(
+        manager.structure_children(&id, before.revision, None, 0, 10),
+        Err(EditorError::StaleRevision { .. })
+    ));
+    assert!(matches!(
+        manager.insert_text(&id, before.revision, "x", false),
+        Err(EditorError::StaleRevision { .. })
+    ));
+}
+
+#[test]
+fn a_request_from_before_an_encoding_or_kind_change_is_stale() {
+    let root = tempfile::tempdir().expect("root");
+    let manager = DocumentManager::new(root.path().join("sessions"));
+    let id = open(&manager, "a.plist", &PLIST.replace("Nulis", "Café"));
+    let before = manager.structure_state(&id).expect("state");
+    let dirty = manager.summary(&id).expect("summary").dirty;
+    let encoded = manager
+        .set_encoding(&id, TextEncoding::Windows1252)
+        .expect("encoding");
+    assert_ne!(encoded.revision, before.revision);
+    assert_eq!(
+        encoded.dirty, dirty,
+        "reading the bytes another way is no edit"
+    );
+    assert!(matches!(
+        manager.structure_children(&id, before.revision, None, 0, 10),
+        Err(EditorError::StaleRevision { .. })
+    ));
+    // Choosing the encoding it already has is no change.
+    let again = manager
+        .set_encoding(&id, TextEncoding::Windows1252)
+        .expect("encoding");
+    assert_eq!(again.revision, encoded.revision);
+
+    let as_plist = manager.structure_state(&id).expect("state");
+    manager.set_language(&id, "xml").expect("language");
+    let as_xml = manager.structure_state(&id).expect("state");
+    assert_ne!(as_xml.revision, as_plist.revision);
+    assert!(matches!(
+        manager.structure_children(&id, as_plist.revision, None, 0, 10),
+        Err(EditorError::StaleRevision { .. })
+    ));
+    // A language with the same tree kind (none here) keeps the revision.
+    manager.set_language(&id, "plaintext").expect("language");
+    let plain = manager.summary(&id).expect("summary").revision;
+    manager.set_language(&id, "markdown").expect("language");
+    assert_eq!(manager.summary(&id).expect("summary").revision, plain);
+}
+
+#[test]
+fn a_tree_built_while_its_document_closes_is_not_kept() {
+    let mut text = String::from("<plist version=\"1.0\"><array>");
+    for item in 0..60_000 {
+        let _ = std::fmt::Write::write_fmt(&mut text, format_args!("<integer>{item}</integer>"));
+    }
+    text.push_str("</array></plist>");
+    for _ in 0..20 {
+        let root = tempfile::tempdir().expect("root");
+        let manager = std::sync::Arc::new(DocumentManager::new(root.path().join("sessions")));
+        let path = root.path().join("a.plist");
+        fs::write(&path, &text).expect("write");
+        let id = manager.open_file(&path).expect("open").document_id;
+        let reader = {
+            let manager = std::sync::Arc::clone(&manager);
+            let id = id.clone();
+            std::thread::spawn(move || {
+                let _ = manager.structure_state(&id);
+            })
+        };
+        manager.close_document(&id, true).expect("close");
+        reader.join().expect("reader");
+        assert_eq!(
+            manager.structure_table_bytes(&id),
+            None,
+            "a closed document keeps no tree"
+        );
+    }
+}

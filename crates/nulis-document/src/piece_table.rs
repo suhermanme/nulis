@@ -258,6 +258,13 @@ impl PieceTable {
     pub fn revision(&self) -> u64 {
         self.revision
     }
+
+    /// Starts a new revision without changing the bytes: for a change in how
+    /// they are read (their encoding or kind), so a request made against the
+    /// old reading is refused as stale.
+    pub fn advance_revision(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
     #[must_use]
     pub fn piece_count(&self) -> usize {
         count_nodes(&self.root)

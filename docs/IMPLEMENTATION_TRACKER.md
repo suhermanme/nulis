@@ -91,6 +91,7 @@ Plan: `IMPROVEMENT_PLAN_7.md`; decision: ADR-0027 in `DECISIONS.md`. The owner a
   - The plist index keeps 14.9 MB of tables plus its text.
 - No change to document bytes, revision or dirty state (tested in the core and in Vitest).
 - Manual check: the owner tested the build by hand on macOS (large, over-limit, deep, broken and edge-case samples) and accepted M56 on 2026-12-25.
+- Stale tree fix (review of pull request #40): a reload now continues the revision; an encoding change or a tree-kind change starts a new revision; the cached tree is keyed by revision, kind and encoding and is cached only under the sessions lock; Tree reads again on encoding and language changes; one ellipsis. Rust 505 passed; Vitest desktop 314. See "Stale tree fix" in the handover.
 - Open: Windows and Linux by hand, screen readers.
 
 Details: `handover/M56_HANDOVER.md`.

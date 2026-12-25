@@ -1424,8 +1424,13 @@ fn windows_1252_override_preserves_source_coordinates_and_encodes_input() {
     manager
         .set_selections(&document.document_id, vec![Selection::caret(4)])
         .expect("caret");
+    // The same bytes now read as other text, so the encoding change is a new revision.
+    assert_ne!(updated.revision, document.revision);
     manager
         .insert_text(&document.document_id, 0, "€", false)
+        .expect_err("an edit made before the encoding change is stale");
+    manager
+        .insert_text(&document.document_id, updated.revision, "€", false)
         .expect("encoded insert");
     let viewport = manager
         .viewport(&ViewportRequest {
@@ -1440,7 +1445,7 @@ fn windows_1252_override_preserves_source_coordinates_and_encodes_input() {
     assert_eq!(viewport.lines[0].text, "café€");
     assert_eq!(viewport.lines[0].source_byte_widths, vec![1; 5]);
     assert!(matches!(
-        manager.insert_text(&document.document_id, 1, "中", false),
+        manager.insert_text(&document.document_id, updated.revision + 1, "中", false),
         Err(EditorError::UnrepresentableText { .. })
     ));
 

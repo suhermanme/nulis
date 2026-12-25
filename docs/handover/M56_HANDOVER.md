@@ -134,6 +134,50 @@ How to read these numbers:
 9. **Text commands are off in Tree** (review, point 2) rather than switching to Raw as the approved plan said; plan §4.7 is corrected.
 10. **A new Tauri command, `set_disabled_commands`,** so the native menus can show those commands disabled.
 
+## Stale tree fix (review of pull request #40, 2026-12-25)
+
+A code review of `f17c590` found that the cached tree was identified only by document and revision, and only closing a document dropped it. Three actions changed what Tree should show without a new revision number, so Tree could show the old file, the old decoding or the old kind. The owner's three tests failed on `f17c590`. I added them first and saw them fail: `a_reload_shows_the_new_file`, `an_encoding_change_rebuilds_the_tree`, `a_language_change_rebuilds_the_tree`.
+
+1. **A reload never reuses a revision.**
+   - `reload` builds the new document with `PieceTable::rebased` at the old revision + 1, read under the sessions lock (`OpenedSource::into_document`). Opening a file still starts at 0.
+   - A request made before the reload is now refused as stale, a tree request or a text edit alike.
+   - Checked:
+     - The clean state is tracked by content state, not by revision, so a reloaded document is still clean.
+     - The undo history is new and empty, as before.
+     - Recovery saves and restores the table's own revision and compares it with the saved clean revision, so it does not depend on 0.
+     - The interface treats revisions as opaque strings; nothing compares one with `"0"`.
+   - Test: `a_reload_never_reuses_a_revision_and_a_request_from_before_it_is_stale`.
+2. **An encoding change, or a change of tree kind, starts a new revision.**
+   - This is a change in behavior. `set_encoding` (only when the encoding really changes) and `refresh_language_state` (only when the tree kind changes: plist, XML, or none) call the new `Document::advance_revision`. It starts a new revision without touching the bytes, history or clean state.
+   - The cache key alone is not enough. Your M57 requirement that an edit prepared before an encoding or View As change be refused needs the revision to change, because these actions keep the bytes.
+   - As a result, a text edit sent at the old revision right after an encoding change is refused as stale, instead of being encoded under the new reading. The existing test `windows_1252_override_preserves_source_coordinates_and_encodes_input` now checks this and edits at the returned revision.
+   - The interface already takes the new summary from both commands, and the text editor reloads when the revision changes.
+   - A language change that keeps the tree kind (Markdown to plain text, say) keeps the revision.
+   - Test: `a_request_from_before_an_encoding_or_kind_change_is_stale`.
+3. **The cached tree has a complete identity:** revision, tree kind and encoding (`Identity` in `editor/structure.rs`).
+   - All three are compared when reading from the cache.
+   - All three are checked again after building, under the sessions lock.
+   - A build that no longer matches is not cached, and the request is refused.
+4. **A tree is cached only under the sessions lock.** Closing removes the session under that lock before it drops the tree, so a document that closes while its tree is built is never cached.
+   - Test: `a_tree_built_while_its_document_closes_is_not_kept` (20 rounds of building on one thread while closing on another).
+   - It checks the rule, but the old race (between the check and the insert) is too narrow to hit reliably. This test did not fail before the fix.
+5. **Interface.** `StructureView` reads the tree again when the document's encoding, language or tree kind changes, as well as its ID or revision.
+   - Tests:
+     - a reload while Tree shows;
+     - an encoding change, even with an unchanged revision (this one fails without the fix);
+     - View As another tree kind.
+   - Encoding and View As are changed from a pane in Raw. Their menus are in the text editor's toolbar.
+6. **One ellipsis.** The core no longer adds "…" to a shortened value. A row's `value` holds only the value's first 200 characters, `valueTruncated` marks it, and the interface adds the ellipsis.
+   - Tests: `long_values_are_shortened_for_display` (core) and "a shortened value ends with one ellipsis".
+
+Checks after the fix (macOS):
+- `cargo fmt --all --check` and clippy: clean.
+- `cargo test --workspace --locked`: 505 passed, 0 failed, 2 ignored.
+- `npm run lint` and `npm run typecheck`: clean.
+- Vitest: desktop 31 files, 314 tests; SDK 2 tests.
+- `frontend:build`: green.
+- Links: 0 broken.
+
 ## Manual check (owner, 2026-12-25)
 
 The owner tested the review build (`~/Desktop/Nulis.app`, commit `8f4d6e2`) by hand on macOS, including the large, over-limit, deep, broken and edge-case samples, and reported that it works as expected. **M56 is accepted.**

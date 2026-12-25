@@ -86,6 +86,11 @@ impl Document {
     pub fn is_clean(&self) -> bool {
         self.clean_state == Some(self.state)
     }
+    /// Starts a new revision without changing the content, the history, or
+    /// the clean state. See [`PieceTable::advance_revision`].
+    pub fn advance_revision(&mut self) {
+        self.table.advance_revision();
+    }
     /// Records the current content as the saved content.
     pub fn mark_clean(&mut self) {
         self.clean_state = Some(self.state);

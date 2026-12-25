@@ -17,8 +17,19 @@ use std::sync::Arc;
 /// The tree of one revision, or why there is none.
 #[derive(Debug)]
 pub(super) struct CachedStructure {
-    revision: u64,
+    identity: Identity,
     built: Arc<Built>,
+}
+
+/// What a tree was built from. The bytes are named by the revision; the
+/// kind and encoding say how they were read. A reload, encoding change or
+/// kind change also starts a new revision, but the cache checks all three
+/// so it can never answer from a tree read another way.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Identity {
+    revision: u64,
+    kind: StructureKind,
+    encoding: TextEncoding,
 }
 
 #[derive(Debug)]
@@ -209,6 +220,18 @@ impl Built {
     }
 }
 
+/// The kind of tree the document shows now, if any.
+fn session_kind(session: &super::EditorSession) -> Option<StructureKind> {
+    if binary_format(session).is_some() {
+        return None;
+    }
+    match session.capabilities.structure.as_ref()?.kind.as_str() {
+        "plist" => Some(StructureKind::Plist),
+        "xml" => Some(StructureKind::Xml),
+        _ => None,
+    }
+}
+
 impl DocumentManager {
     /// The tree at the current revision, which must be `expected` when given.
     fn structure(
@@ -216,7 +239,7 @@ impl DocumentManager {
         document_id: &DocumentId,
         expected: Option<u64>,
     ) -> Result<(u64, String, Arc<Built>), EditorError> {
-        let (revision, kind_name, kind, encoding, bytes) = {
+        let (identity, kind_name, bytes) = {
             let sessions = self
                 .sessions
                 .lock()
@@ -233,64 +256,74 @@ impl DocumentManager {
                 .as_ref()
                 .map(|structure| structure.kind.clone())
                 .unwrap_or_default();
-            let kind = match kind_name.as_str() {
-                "plist" if binary_format(session).is_none() => StructureKind::Plist,
-                "xml" if binary_format(session).is_none() => StructureKind::Xml,
-                _ => return Err(EditorError::Tool("This document has no tree view".into())),
+            let Some(kind) = session_kind(session) else {
+                return Err(EditorError::Tool("This document has no tree view".into()));
             };
             let table = session.document.table();
-            let revision = table.revision();
-            if let Some(built) = self.cached_structure(document_id, revision) {
-                return Ok((revision, kind_name, built));
+            let identity = Identity {
+                revision: table.revision(),
+                kind,
+                encoding: session.encoding,
+            };
+            if let Some(built) = self.cached_structure(document_id, identity) {
+                return Ok((identity.revision, kind_name, built));
             }
             let bytes = if table.len() > MAX_TOOL_BYTES {
                 None
             } else {
                 Some(table.read_vec(0, table.len())?)
             };
-            (revision, kind_name, kind, session.encoding, bytes)
+            (identity, kind_name, bytes)
         };
         // Parsing runs with no lock held.
         let built = Arc::new(match bytes {
-            Some(bytes) => build(kind, encoding, bytes),
+            Some(bytes) => build(identity.kind, identity.encoding, bytes),
             None => Built {
                 index: Err(Unavailable::Limit(size_limit_message())),
                 offsets: OffsetMap::default(),
             },
         });
-        {
-            let sessions = self
-                .sessions
-                .lock()
-                .map_err(|_| EditorError::StateUnavailable)?;
-            let session = sessions
-                .get(document_id)
-                .ok_or_else(|| EditorError::UnknownDocument(document_id.clone()))?;
-            let actual = session.document.table().revision();
-            if actual != revision {
-                return Err(EditorError::StaleRevision {
-                    expected: revision,
-                    actual,
-                });
-            }
+        // The document must still be open and read the same way. The tree is
+        // cached under the sessions lock, so a document that closed while it
+        // was built is never cached (closing removes the session first).
+        let sessions = self
+            .sessions
+            .lock()
+            .map_err(|_| EditorError::StateUnavailable)?;
+        let session = sessions
+            .get(document_id)
+            .ok_or_else(|| EditorError::UnknownDocument(document_id.clone()))?;
+        let actual = session.document.table().revision();
+        if actual != identity.revision {
+            return Err(EditorError::StaleRevision {
+                expected: identity.revision,
+                actual,
+            });
+        }
+        if session_kind(session) != Some(identity.kind) || session.encoding != identity.encoding {
+            return Err(EditorError::Tool(
+                "The document's encoding or kind changed while Tree was reading it; try again"
+                    .into(),
+            ));
         }
         if let Ok(mut cache) = self.structure_cache.lock() {
             cache.insert(
                 document_id.clone(),
                 CachedStructure {
-                    revision,
+                    identity,
                     built: Arc::clone(&built),
                 },
             );
         }
-        Ok((revision, kind_name, built))
+        drop(sessions);
+        Ok((identity.revision, kind_name, built))
     }
 
-    fn cached_structure(&self, document_id: &DocumentId, revision: u64) -> Option<Arc<Built>> {
+    fn cached_structure(&self, document_id: &DocumentId, identity: Identity) -> Option<Arc<Built>> {
         let cache = self.structure_cache.lock().ok()?;
         cache
             .get(document_id)
-            .filter(|cached| cached.revision == revision)
+            .filter(|cached| cached.identity == identity)
             .map(|cached| Arc::clone(&cached.built))
     }
 

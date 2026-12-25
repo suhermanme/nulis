@@ -101,8 +101,10 @@ export function StructureView({
       firstLoad.current = false;
     });
     return () => { cancelled = true; };
-    // A new revision is the only reason to read the tree again.
-  }, [document.documentId, document.revision]);
+    // The text changed, or is read another way: its encoding or kind. The
+    // core starts a new revision for each of these (a reload included), and
+    // the view also watches encoding and kind so it never depends on that alone.
+  }, [document.documentId, document.revision, document.encoding, document.languageId, document.capabilities?.structure?.kind]);
 
   useEffect(() => { onPlace?.(selected?.startByte ?? null); }, [selected?.startByte]);
 

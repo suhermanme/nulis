@@ -311,10 +311,8 @@ fn long_values_are_shortened_for_display() {
     let index = plist(&format!("<plist><string>{long}</string></plist>"));
     let row = index.page(None, 0, 1).expect("row").0[0].clone();
     assert!(row.value_truncated);
-    assert_eq!(
-        row.value.expect("value").chars().count(),
-        MAX_SHOWN_CHARS + 1
-    );
+    // Only the value's own characters: the interface adds the one ellipsis.
+    assert_eq!(row.value.expect("value"), "x".repeat(MAX_SHOWN_CHARS));
 }
 
 #[test]

@@ -539,11 +539,8 @@ impl DocumentManager {
     /// # Errors
     /// Returns an error if the source or persistent session storage cannot be opened.
     pub fn open_file(&self, path: &Path) -> Result<DocumentSummary, EditorError> {
-        let external_changes::OpenedSource {
-            mut document,
-            fingerprint: source_fingerprint,
-            additions_path,
-        } = self.open_source(path)?;
+        let (mut document, source_fingerprint, additions_path) =
+            self.open_source(path)?.into_document(0);
         let number = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let id = DocumentId(format!("document-{number}"));
         let name = path.file_name().map_or_else(
@@ -1152,6 +1149,10 @@ impl DocumentManager {
         let session = sessions
             .get_mut(document_id)
             .ok_or_else(|| EditorError::UnknownDocument(document_id.clone()))?;
+        if session.encoding != encoding {
+            // The same bytes now read as other text: requests made before are stale.
+            session.document.advance_revision();
+        }
         session.encoding = encoding;
         session.rectangular_selection = None;
         session.preferred_scalar_columns = vec![None; session.selections.len()];
