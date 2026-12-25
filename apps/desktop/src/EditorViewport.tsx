@@ -15,6 +15,7 @@ import {
 } from "react";
 import { CompletionPopup, completionOptionId } from "./CompletionPopup";
 import { useSuggestions } from "./useSuggestions";
+import { useMarkdownPreview } from "./useMarkdownPreview";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import type {
   CaretPosition,
@@ -35,7 +36,6 @@ import type {
   NumberSum,
   LineOperation,
   TextTransformName,
-  MarkdownPreviewSource,
   RangeMatches,
   RectangularSelection,
   ReplaceAllResult,
@@ -56,7 +56,7 @@ import { ContextMenu, type MenuItem } from "./Toolbar";
 import { LINE_ENDING_LABELS, type EditorActionName } from "./commands";
 import type { ResultList } from "./FindReplacePanel";
 import {
-  executeCommand, getDocumentMap, getMarkdownPreviewSource, getViewport, getViewportAt, getViewportLine,
+  executeCommand, getDocumentMap, getViewport, getViewportAt, getViewportLine,
 } from "./ipc";
 import { MarkdownPreview } from "./MarkdownPreview";
 import {
@@ -317,9 +317,6 @@ export function EditorViewport({
   const toggleWordWrap = onToggleWordWrap ?? (() => setLocalWordWrap((enabled) => !enabled));
   const [showDocumentMap, setShowDocumentMap] = useState(true);
   const [documentMap, setDocumentMap] = useState<DocumentMapSnapshot | null>(null);
-  const [markdownMode, setMarkdownMode] = useState<"edit" | "view">("edit");
-  const [previewSource, setPreviewSource] = useState<MarkdownPreviewSource | null>(null);
-  const [previewError, setPreviewError] = useState<string | null>(null);
   const [mapHeight, setMapHeight] = useState(800);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const [findQuery, setFindQuery] = useState("");
@@ -446,38 +443,11 @@ export function EditorViewport({
     setCollapsedFolds([]);
   }, [document.documentId]);
 
-  useEffect(() => {
-    setMarkdownMode("edit");
-    setPreviewSource(null);
-    setPreviewError(null);
-  }, [document.documentId]);
-
-  // The Edit/View switch exists while the document has a Markdown preview.
-  const markdownPreview = document.capabilities?.preview === "markdown";
-  useEffect(() => {
-    if (!markdownPreview) setMarkdownMode("edit");
-  }, [markdownPreview]);
-
-  useEffect(() => {
-    onMarkdownView?.(markdownMode === "view");
-  }, [markdownMode, onMarkdownView]);
-
-  useEffect(() => {
-    if (markdownMode !== "view") return;
-    let cancelled = false;
-    setPreviewError(null);
-    const timer = window.setTimeout(() => {
-      void getMarkdownPreviewSource(document.documentId).then((source) => {
-        if (!cancelled) {
-          setPreviewSource(source);
-          setPreviewError(null);
-        }
-      }).catch((error: unknown) => {
-        if (!cancelled) setPreviewError(error instanceof Error ? error.message : "Markdown preview unavailable");
-      });
-    }, 120);
-    return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [document.documentId, document.revision, markdownMode]);
+  const { markdownMode, setMarkdownMode, markdownPreview, isMarkdownView, currentPreview, previewError } =
+    useMarkdownPreview({
+      documentId: document.documentId, revision: document.revision,
+      previewKind: document.capabilities?.preview, onMarkdownView,
+    });
 
   useEffect(() => {
     if (!showDocumentMap) return;
@@ -2079,9 +2049,6 @@ export function EditorViewport({
     truncated: false,
     timedOut: false,
   };
-  const isMarkdownView = markdownPreview && markdownMode === "view";
-  const currentPreview = previewSource?.documentId === document.documentId
-    && previewSource.revision === document.revision ? previewSource : null;
   const currentMap = documentMap?.documentId === document.documentId
     && documentMap.revision === snapshot.revision
     ? documentMap : null;
