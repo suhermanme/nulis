@@ -62,7 +62,7 @@ brew install --cask nulis
 
 ![Six carets on the price column of a CSV file, with the status bar showing their sum](docs/images/screenshots/column-sum.png)
 
-**Tree view for property lists and XML.** Switch a property list or an XML file from **Raw** to **Tree** to see it as rows of keys, types and values, filter them, and copy a value or its path. Edit a property list's keys, values and types, or an XML attribute or element text, in place: Nulis rewrites only the text you changed, so comments, spacing and line endings stay as they were, and each edit is one Undo step. Binary property lists open as a read-only tree, with the bytes one click away.
+**Tree view for property lists and XML.** Property lists open as rows of keys, types and values, and one click shows an XML file the same way. Filter the rows, and copy a value or its path. Edit a property list's keys, values and types, or an XML attribute or element text, in place: Nulis rewrites only the text you changed, so comments, spacing and line endings stay as they were, and each edit is one Undo step. Binary property lists open as a read-only tree, with the bytes one click away.
 
 <!-- SCREENSHOT PLACEHOLDER (Tree view). The owner supplies the picture as docs/images/screenshots/tree-view.png. Then replace this comment with an image line in the style of the two above, with alt text such as: A property list in Tree view, with a key being renamed and the filter above the rows. -->
 
