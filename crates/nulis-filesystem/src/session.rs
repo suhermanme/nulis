@@ -87,6 +87,11 @@ pub struct WorkbenchSession {
     /// 0.4.0 and earlier.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub languages: BTreeMap<String, String>,
+    /// Tree or Raw, by document reference, for the documents whose mode the
+    /// user chose with the switch. Left out when empty, so a session with no
+    /// such choice stays readable by Nulis 0.6.0 and earlier.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub structure_modes: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -163,6 +168,7 @@ impl From<WorkbenchSessionV1> for WorkbenchSession {
                 .map(|(path, mode)| (path_reference(&path), mode))
                 .collect(),
             languages: BTreeMap::new(),
+            structure_modes: BTreeMap::new(),
         }
     }
 }
@@ -180,6 +186,7 @@ impl Default for WorkbenchSession {
             active_panel: "files".into(),
             view_modes: BTreeMap::new(),
             languages: BTreeMap::new(),
+            structure_modes: BTreeMap::new(),
         }
     }
 }
@@ -286,6 +293,7 @@ impl WorkbenchSession {
         }
         if self.documents.len() > MAX_SESSION_DOCUMENTS
             || self.view_modes.len() > MAX_SESSION_DOCUMENTS
+            || self.structure_modes.len() > MAX_SESSION_DOCUMENTS
         {
             return Err(SessionError::TooManyDocuments);
         }
@@ -337,6 +345,16 @@ impl WorkbenchSession {
             .find(|mode| !matches!(mode.as_str(), "text" | "hex"))
         {
             return Err(SessionError::ViewMode(mode.clone()));
+        }
+        for (reference, mode) in &self.structure_modes {
+            if !matches!(mode.as_str(), "tree" | "raw") {
+                return Err(SessionError::ViewMode(mode.clone()));
+            }
+            if !self.documents.contains(reference) {
+                return Err(SessionError::Layout(
+                    "a Tree or Raw choice names no open document".into(),
+                ));
+            }
         }
         for (reference, language) in &self.languages {
             let valid_id = !language.is_empty()
@@ -572,6 +590,38 @@ mod tests {
             malformed.validate(),
             Err(SessionError::Language(_))
         ));
+    }
+
+    #[test]
+    fn tree_or_raw_choices_round_trip_and_are_left_out_when_there_are_none() {
+        let root = tempfile::tempdir().expect("session root");
+        let store = SessionStore::new(root.path().join("workbench.json"));
+        let pane = pane("pane-1", &["path:/p/Info.plist"]);
+        let plain = session_with(pane.clone(), &["path:/p/Info.plist"]);
+        let json = serde_json::to_value(&plain).expect("json");
+        // A session with no choice is the file Nulis 0.6.0 reads.
+        assert!(json.get("structureModes").is_none(), "{json}");
+
+        let mut chosen = plain;
+        chosen
+            .structure_modes
+            .insert("path:/p/Info.plist".into(), "raw".into());
+        store.save(&chosen).expect("save");
+        assert_eq!(
+            store.load().expect("load").structure_modes,
+            chosen.structure_modes
+        );
+
+        let mut unknown = session_with(pane.clone(), &["path:/p/Info.plist"]);
+        unknown
+            .structure_modes
+            .insert("path:/p/Info.plist".into(), "hex".into());
+        assert!(matches!(unknown.validate(), Err(SessionError::ViewMode(_))));
+        let mut dangling = session_with(pane, &["path:/p/Info.plist"]);
+        dangling
+            .structure_modes
+            .insert("path:/p/Other.plist".into(), "tree".into());
+        assert!(matches!(dangling.validate(), Err(SessionError::Layout(_))));
     }
 
     #[test]

@@ -79,6 +79,7 @@ export const WORKBENCH_ACTIONS = [
   "view.toggleLineChangeIndicators",
   "file.saveAll", "file.closeAll", "file.openRecent", "file.clearRecent", "file.rename", "file.revealInPlaces",
   "file.quickOpen", "file.print", "file.pageSetup", "file.exportPdf", "file.exportSelectionPdf", "edit.pasteFromHistory",
+  "view.toggleStructureMode",
   "view.toggleWordWrap", "view.toggleWhitespace", "view.toggleLineEndings", "view.toggleLineNumbers",
   "view.toggleColumnMarker", "view.zoomIn", "view.zoomOut", "view.zoomReset", "view.toggleAlwaysOnTop",
   "workspace.rename", "workspace.groupRight", "workspace.groupDown", "workspace.ungroup",
@@ -87,6 +88,27 @@ export const WORKBENCH_ACTIONS = [
   ...EDITOR_ACTION_IDS,
   ...(Object.keys(FIND_WINDOW_COMMANDS) as Array<keyof typeof FIND_WINDOW_COMMANDS>),
 ] as const;
+
+/** Editor actions that only move, search, or show; from Tree they show Raw first. */
+const NAVIGATION_ACTIONS: ReadonlySet<EditorActionName> = new Set<EditorActionName>([
+  "findNext", "findPrevious", "goToLine", "matchBrace", "nextChange", "previousChange",
+  "navigateBack", "navigateForward", "nextBookmark", "previousBookmark", "listBookmarks", "clearBookmarks",
+]);
+
+/**
+ * Commands that change the raw text by line, selection or caret (or act on
+ * a selection Tree does not show). While a document shows as a Tree they are
+ * switched off: the text they would change is not on screen.
+ */
+export const RAW_TEXT_COMMANDS: readonly string[] = [
+  ...Object.entries(EDITOR_ACTIONS).filter(([, action]) => !NAVIGATION_ACTIONS.has(action)).map(([id]) => id),
+  "edit.pasteFromHistory",
+];
+const RAW_TEXT_COMMAND_SET: ReadonlySet<string> = new Set(RAW_TEXT_COMMANDS);
+export const changesRawText = (commandId: string) => RAW_TEXT_COMMAND_SET.has(commandId);
+export const changesRawTextAction = (action: EditorActionName) => !NAVIGATION_ACTIONS.has(action);
+/** Why such a command is off while Tree shows. */
+export const SWITCH_TO_RAW = "Switch to Raw";
 
 /** JSON, XML, YAML, and plist tools; offered only while such a document is focused. */
 export const TOOL_COMMANDS = ["tools.validate", "tools.beautify", "tools.minify"] as const;

@@ -53,3 +53,30 @@ test("a restored session shows every reopened file, keeps the saved active tab, 
   expect(layout.activeTabId).toBe("tab-2");
   expect(layout.viewModes).toEqual({ a: "hex", b: "text" });
 });
+
+test("only explicit Tree or Raw choices are saved, by reference, and they come back by document", () => {
+  const plist = { structure: { kind: "plist" as const, defaultMode: "tree" as const } };
+  const documents = [
+    doc("info", { sourcePath: "/p/Info.plist", capabilities: plist }),
+    doc("feed", { sourcePath: "/p/feed.xml", capabilities: { structure: { kind: "xml", defaultMode: "raw" } } }),
+    // A choice left over for a document without a tree view is not written.
+    doc("notes", { sourcePath: "/p/notes.txt" }),
+  ];
+  const tabs = documents.map((document, index) => documentTab(`tab-${index + 1}`, `pane-${index + 1}`, document.documentId));
+  const base = { tabs, documents, activeTabId: "tab-1", workspaceRoot: null, sidebarVisible: true, sidebarWidth: 260,
+    activePanel: "files" as const, viewModes: {} };
+
+  const none = sessionToSave(base);
+  expect(none.structureModes).toBeUndefined();
+  expect(JSON.stringify(none)).not.toContain("structureModes");
+
+  const chosen = sessionToSave({ ...base, structureModes: { info: "raw", notes: "tree" } });
+  expect(chosen.structureModes).toEqual({ "path:/p/Info.plist": "raw" });
+
+  const restored = restoredLayout(saved({ ...chosen }), documents, new Map([
+    ["path:/p/Info.plist", "info"], ["path:/p/feed.xml", "feed"], ["path:/p/notes.txt", "notes"],
+  ]));
+  expect(restored.structureModes).toEqual({ info: "raw" });
+  // A session written before Tree existed loads unchanged.
+  expect(restoredLayout(saved({}), documents, new Map()).structureModes).toEqual({});
+});

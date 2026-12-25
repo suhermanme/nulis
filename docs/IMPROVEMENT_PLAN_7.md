@@ -87,19 +87,24 @@ A new `CapabilityKind::Structure` in `nulis-language`, with a built-in provider 
     - Binary plist: `structureModes` decides; `viewModes` is ignored on load.
     - Every other document: `viewModes` alone.
 
-### 4.7 Text-position reveals and text commands while Tree is showing (change 1)
+### 4.7 Text-position reveals and text commands while Tree is showing (change 1; corrected after the M56 review)
 
-Every path below switches the document to **temporary Raw** and then runs, delivering its request once the Raw view has mounted (§3, last point):
-1. **Find, Find Next/Previous and Replace** from the Find and Replace window (`searchRequest`).
-2. **Find in Files and Replace in Files results** (`openMatch` → `revealTarget`).
-3. **Bookmark list** shown in the results window (`openMatch`).
-4. **Problems** panel rows (`revealProblem` → `revealTarget`).
-5. **Validate** when it finds a problem (`runTool` → `revealTarget`).
-6. **Go to Line, Match Brace, Next/Previous Change, Navigate Back/Forward** (editor actions).
-7. **Every other editor action** in `EDITOR_ACTIONS` (line operations, case, indentation, sorting, column tools, line endings, Base64, insert date, copy-append), since each works on text selections.
-8. **Paste from History** (`insertRequest`).
-9. **Beautify and Minify** (whole-document tools).
-10. **Show in Raw** from a Tree row, which also places the caret at the row's element.
+**Commands that change hidden text are off in Tree.** A command that edits the raw text by line, selection or caret would act on text that is not on screen, so while Tree shows it is disabled, with "Switch to Raw" as the reason. This covers every editor action in `EDITOR_ACTIONS` that is not navigation (line operations, case and other transforms, indentation, comment toggling, sorting, Base64, insert date, number sequences, sums, column tools, line ending conversion, copy-append and cut-append, Toggle Bookmark, Delete Bookmarked Lines) and Paste from History. The list is `RAW_TEXT_COMMANDS` in `commands.ts`. It applies everywhere a command can start:
+- native menus: the editor window sends the list with `set_disabled_commands`; a rebuilt menu keeps it;
+- the command palette: the entry shows "Switch to Raw" and does not run;
+- the toolbar and in-app menus: the item is disabled;
+- shortcuts and anything else that reaches the dispatcher: refused with "… changes the text: switch to raw first".
+
+**These paths switch the document to temporary Raw** and then run, delivering their request once the Raw view has mounted (§3, last point). The text editor also holds an editor action, search or paste that arrives before its first viewport until that viewport is there, so nothing is lost:
+1. **Find, Find Next/Previous and Replace** from the Find and Replace window (`searchRequest`). Replace switches to Raw first, so you see what it changes.
+2. **Find Next/Previous from the menu, palette or F3 while Tree shows.** The text editor is not mounted, so the workbench repeats the last query sent from Find, starting at the selected row; with no earlier search it opens Find.
+3. **Find in Files and Replace in Files results** (`openMatch` → `revealTarget`).
+4. **Bookmark list** shown in the results window (`openMatch`).
+5. **Problems** panel rows (`revealProblem` → `revealTarget`).
+6. **Validate** when it finds a problem (`runTool` → `revealTarget`).
+7. **Go to Line, Match Brace, Next/Previous Change, Navigate Back/Forward, Next/Previous Bookmark, List and Clear Bookmarks** (navigation editor actions).
+8. **Beautify and Minify** (whole-document tools; they replace the document through the core and show the result).
+9. **Show in Raw** from a Tree row, which also places the caret at the row's element.
 
 These keep working in Tree without switching: Undo and Redo, Save, Reload from Disk, Close, Print and Export to PDF (they print the text), Validate when it passes, View As, Read-Only mode, and the Hex view switch. Bookmarks inside the editor (F2, gutter) exist only in Raw.
 

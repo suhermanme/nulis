@@ -81,7 +81,7 @@ function loadSection(): SettingsSectionId {
 /** How each capability is named next to its switch. */
 const FEATURE_NAMES: Partial<Record<CapabilityKind, string>> = {
   diagnostics: "Validate", format: "Beautify", compact: "Minify", preview: "Preview", indentation: "Auto-indent rules",
-  completion: "Suggestions",
+  completion: "Suggestions", structure: "Tree view",
 };
 
 /** The `editor` indentation values of settings.json, with Nulis's defaults. */

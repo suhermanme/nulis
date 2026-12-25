@@ -48,11 +48,13 @@ import type {
   DocumentProblem,
   RemoteImagePolicy,
   SuggestSettings,
+  StructureMode,
 } from "./contracts";
 import { DEFAULT_SUGGEST_SETTINGS } from "./contracts";
 import { worstSeverity } from "./ProblemsPanel";
 import { Icon, IconButton } from "./icons";
 import { ContextMenu, type MenuItem } from "./Toolbar";
+import { StructureModeSwitch } from "./StructureModeSwitch";
 import { LINE_ENDING_LABELS, type EditorActionName } from "./commands";
 import type { ResultList } from "./FindReplacePanel";
 import {
@@ -186,6 +188,9 @@ const EDITOR_ACTION_KINDS: Record<EditorActionName,
 function copyModifierHeld(event: { altKey: boolean; ctrlKey: boolean }): boolean {
   return /Mac|iPhone|iPad/.test(navigator.platform) ? event.altKey : event.ctrlKey;
 }
+/** Said instead of success when an edit could not run yet. */
+const NOT_LOADED = "The document is still loading; nothing was changed";
+
 const FIRST_CURSOR: ViewportCursor = {
   byteOffset: "0",
   line: "1",
@@ -232,6 +237,9 @@ interface EditorViewportProps {
   onToggleReadOnly?(): void;
   /** Switches the document between the text and hexadecimal editors. */
   onToggleHexMode?(): void;
+  /** Tree or Raw, for a document with a tree view; the switch shows only then. */
+  structureMode?: StructureMode;
+  onChooseStructureMode?(mode: StructureMode): void;
   /** Copies the document's path (or name) to the clipboard. */
   onCopyPath?(): void;
   /** Opens the Find and Replace panel on a tab, seeded with selected text. */
@@ -285,6 +293,8 @@ export function EditorViewport({
   onMarkdownView,
   onToggleReadOnly,
   onToggleHexMode,
+  structureMode,
+  onChooseStructureMode,
   onCopyPath,
   onOpenFind,
   onReload,
@@ -758,6 +768,7 @@ export function EditorViewport({
       try {
         // Typed keys may move a closing line left (`}`, `</`); pasted text never does.
         if (await queueEdit("editor.insertText", { text, overwrite, ...(typed ? { typed: true } : {}) })) onStatus("Edited");
+        else if (!typed) onStatus(NOT_LOADED);
       } catch (error: unknown) {
         onStatus(error instanceof Error ? error.message : "Could not insert text");
       }
@@ -845,14 +856,24 @@ export function EditorViewport({
     else void transferSelection(mode === "cutAppend", true);
   };
 
+  // Paste from History waits for the first viewport like editor actions do.
   const handledInsert = useRef(insertRequest?.id);
+  const pendingInsert = useRef<string | null>(null);
+  const [insertTick, setInsertTick] = useState(0);
   const insertTextRef = useRef(insertText);
   insertTextRef.current = insertText;
   useEffect(() => {
     if (!insertRequest || insertRequest.id === handledInsert.current) return;
     handledInsert.current = insertRequest.id;
-    void insertTextRef.current(insertRequest.text);
+    pendingInsert.current = insertRequest.text;
+    setInsertTick((tick) => tick + 1);
   }, [insertRequest]);
+  useEffect(() => {
+    const text = pendingInsert.current;
+    if (text === null || !snapshot) return;
+    pendingInsert.current = null;
+    void insertTextRef.current(text);
+  }, [insertTick, snapshot === null]);
 
   const runHistory = useCallback(
     async (command: "editor.undo" | "editor.redo") => {
@@ -1063,7 +1084,8 @@ export function EditorViewport({
 
   const transformSelections = useCallback(
     async (transform: TextTransformName) => {
-      if (!snapshot || refuseEdit()) return;
+      if (refuseEdit()) return;
+      if (!snapshot) { onStatus(NOT_LOADED); return; }
       try {
         const updated = await executeCommand<DocumentSummary>({
           id: "editor.transformSelections",
@@ -1108,7 +1130,7 @@ export function EditorViewport({
     if (operation !== "selectLines" && refuseEdit()) return;
     const run = async () => {
       const revision = editRevisionRef.current;
-      if (revision === null) return;
+      if (revision === null) return false;
       const result = await executeCommand<LineEditResult>({
         id: "editor.lineOperation",
         context: { windowId: "main", documentId: document.documentId },
@@ -1117,12 +1139,13 @@ export function EditorViewport({
       editRevisionRef.current = result.document.revision;
       onDocumentChange(result.document);
       await refreshRef.current();
+      return true;
     };
     const result = editChainRef.current.then(run, run);
     editChainRef.current = result.catch(() => undefined);
     try {
-      await result;
-      onStatus(LINE_OPERATION_STATUS[operation]);
+      // Success is reported only for an edit that ran.
+      onStatus(await result ? LINE_OPERATION_STATUS[operation] : NOT_LOADED);
     } catch (error: unknown) {
       onStatus(error instanceof Error ? error.message : "Line operation failed");
     }
@@ -1159,7 +1182,7 @@ export function EditorViewport({
     const label = LINE_ENDING_LABELS[target];
     try {
       const converted = await result;
-      if (converted === null) return;
+      if (converted === null) { onStatus(NOT_LOADED); return; }
       onStatus(converted === 0 ? `Line endings are already ${label}`
         : `Converted ${converted.toLocaleString()} line ${converted === 1 ? "ending" : "endings"} to ${label}`);
     } catch (error: unknown) {
@@ -1171,7 +1194,7 @@ export function EditorViewport({
     if (refuseEdit()) return;
     const run = async () => {
       const revision = editRevisionRef.current;
-      if (revision === null) return;
+      if (revision === null) return false;
       const result = await executeCommand<LineEditResult>({
         id: "editor.deleteBookmarkedLines",
         context: { windowId: "main", documentId: document.documentId },
@@ -1180,12 +1203,12 @@ export function EditorViewport({
       editRevisionRef.current = result.document.revision;
       onDocumentChange(result.document);
       await refreshRef.current();
+      return true;
     };
     const result = editChainRef.current.then(run, run);
     editChainRef.current = result.catch(() => undefined);
     try {
-      await result;
-      onStatus("Deleted bookmarked lines");
+      onStatus(await result ? "Deleted bookmarked lines" : NOT_LOADED);
     } catch (error: unknown) {
       onStatus(error instanceof Error ? error.message : "Could not delete bookmarked lines");
     }
@@ -1350,12 +1373,24 @@ export function EditorViewport({
   };
   const runEditorActionRef = useRef(runEditorAction);
   runEditorActionRef.current = runEditorAction;
+  // A request that arrives before the first viewport (just after a remount,
+  // or Tree giving way to Raw) waits for it: until then there is no revision
+  // to edit against. Search requests wait the same way below.
   const handledEditorAction = useRef(editorAction?.id);
+  const pendingEditorAction = useRef<EditorActionName | null>(null);
+  const [editorActionTick, setEditorActionTick] = useState(0);
   useEffect(() => {
     if (!editorAction || editorAction.id === handledEditorAction.current) return;
     handledEditorAction.current = editorAction.id;
-    runEditorActionRef.current(editorAction.action);
+    pendingEditorAction.current = editorAction.action;
+    setEditorActionTick((tick) => tick + 1);
   }, [editorAction]);
+  useEffect(() => {
+    const action = pendingEditorAction.current;
+    if (!action || !snapshot) return;
+    pendingEditorAction.current = null;
+    runEditorActionRef.current(action);
+  }, [editorActionTick, snapshot === null]);
 
   const toggleBookmark = useCallback(async () => {
     await executeCommand({
@@ -2276,6 +2311,7 @@ export function EditorViewport({
         <IconButton icon="close" label="Close go to line" shortcut="Escape" onClick={() => setGoToOpen(false)} />
       </div> : null}
       <div className="editor-toolbar" role="toolbar" aria-label="Editor tools">
+        {structureMode && onChooseStructureMode ? <StructureModeSwitch mode={structureMode} onChoose={onChooseStructureMode} /> : null}
         {markdownPreview ? <div className="markdown-mode-switch" role="group" aria-label="Markdown mode">
           <IconButton icon="edit" label="Edit" tooltip="Edit Markdown source" pressed={!isMarkdownView} onClick={() => setMarkdownMode("edit")} />
           <IconButton icon="preview" label="View" tooltip="Preview formatted Markdown" pressed={isMarkdownView} onClick={() => setMarkdownMode("view")} />

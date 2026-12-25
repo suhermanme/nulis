@@ -18,6 +18,7 @@ import type {
   CustomizationDocument,
   DocumentProblems,
   DocumentSummary,
+  StructureMode,
   EditorPreferences,
   FolderCompareResult,
   LanguageDescriptor,
@@ -50,6 +51,8 @@ import { SECTION_KEY, SettingsWindow, type SettingsMainAction } from "./Settings
 import { ProblemsPanel } from "./ProblemsPanel";
 import { useDocumentProblems } from "./useDocumentProblems";
 import { useClipboardHistory } from "./useClipboardHistory";
+import { useStructureModes } from "./useStructureModes";
+import { StructureView, type StructureUnavailable } from "./StructureView";
 import { useRecentFiles } from "./useRecentFiles";
 import { useQuickOpen } from "./useQuickOpen";
 import { CommandPalette, useCommandPalette } from "./CommandPalette";
@@ -69,10 +72,14 @@ import {
   FIND_EVENTS, FindReplacePanel, ResultsWindow, type FindContext, type FindMessage, type FindTab, type MatchTarget, type ResultList,
 } from "./FindReplacePanel";
 import { Icon, IconButton, iconForCommand } from "./icons";
-import { EDITOR_ACTIONS, FIND_WINDOW_COMMANDS, LINE_ENDING_LABELS, shortcutLabel, type EditorActionName } from "./commands";
+import {
+  EDITOR_ACTIONS, FIND_WINDOW_COMMANDS, LINE_ENDING_LABELS, RAW_TEXT_COMMANDS, SWITCH_TO_RAW, changesRawText,
+  changesRawTextAction, shortcutLabel, type EditorActionName,
+} from "./commands";
 import {
   closeWindowAfterSave, configureNativeMenu, executeCommand, getApplicationInfo, getMarkdownPreviewSource, listCommands, openFindWindow, openHelpWindow, openResultsWindow, openSettingsWindow, takeLaunchPaths, type HelpTopic,
   setToolsMenu,
+  setDisabledCommands,
 } from "./ipc";
 import {
   LAYOUT_LIMITS,
@@ -208,6 +215,8 @@ export function App() {
   const [sidebarWidth, setSidebarWidth] = useState(260);
   const [resizingSidebar, setResizingSidebar] = useState(false);
   const [searchRequest, setSearchRequest] = useState<SearchRequest | undefined>();
+  // The last query sent from Find, kept for Find Next from Tree.
+  const lastSearch = useRef<Omit<SearchRequest, "id"> | null>(null);
   const [editorAction, setEditorAction] = useState<{ id: number; action: EditorActionName } | undefined>();
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; label: string; items: MenuItem[] } | null>(null);
   const [findTab, setFindTab] = useState<FindTab | null>(null);
@@ -305,6 +314,7 @@ export function App() {
         setTabs(layout.tabs);
         setActiveTabId(layout.activeTabId);
         setViewModes(layout.viewModes);
+        structure.setChosenModes(layout.structureModes);
         setSessionReady(true);
         if (pathCount > reopened.length) {
           setStatus(`Restored ${reopened.length} files; ${pathCount - reopened.length} unavailable`);
@@ -335,19 +345,6 @@ export function App() {
     },
   });
 
-  useEffect(() => {
-    if (!sessionReady) return;
-    const timeout = window.setTimeout(() => {
-      const session = sessionToSave({
-        tabs, documents, activeTabId, workspaceRoot: workspace?.root ?? null,
-        sidebarVisible, sidebarWidth, activePanel, viewModes,
-      });
-      void executeCommand({
-        id: "session.save", context: { windowId: "main" }, arguments: session,
-      }).catch((error: unknown) => setStatus(errorMessage(error, "Could not save session")));
-    }, 150);
-    return () => window.clearTimeout(timeout);
-  }, [activeTabId, activePanel, documents, sessionReady, sidebarVisible, sidebarWidth, tabs, viewModes, workspace?.root]);
 
   // When the active tab closes, its neighbour in the strip takes over.
   useEffect(() => {
@@ -419,6 +416,31 @@ export function App() {
     [documents, shownDocumentId],
   );
   const activeDocumentId = activeDocument?.documentId ?? null;
+  // Tree or Raw for property lists and XML; only explicit choices are remembered.
+  const structure = useStructureModes(activeDocument ?? null);
+  // Each Tree's selected row, so switching to Raw keeps the place.
+  const structurePlaces = useRef<Record<string, string | null>>({});
+  // While the focused document shows as a Tree, commands that change raw text are off.
+  const treeShowing = Boolean(activeDocument) && viewModes[activeDocument?.documentId ?? ""] !== "hex"
+    && structure.modeOf(activeDocument) === "tree";
+  const rawTextOff = (commandId: string) => treeShowing && changesRawText(commandId);
+  useEffect(() => {
+    if (desktopShell) void setDisabledCommands(treeShowing ? [...RAW_TEXT_COMMANDS] : []).catch(() => undefined);
+  }, [desktopShell, treeShowing]);
+
+  useEffect(() => {
+    if (!sessionReady) return;
+    const timeout = window.setTimeout(() => {
+      const session = sessionToSave({
+        tabs, documents, activeTabId, workspaceRoot: workspace?.root ?? null,
+        sidebarVisible, sidebarWidth, activePanel, viewModes, structureModes: structure.chosenModes,
+      });
+      void executeCommand({
+        id: "session.save", context: { windowId: "main" }, arguments: session,
+      }).catch((error: unknown) => setStatus(errorMessage(error, "Could not save session")));
+    }, 150);
+    return () => window.clearTimeout(timeout);
+  }, [activeTabId, activePanel, documents, sessionReady, sidebarVisible, sidebarWidth, structure.chosenModes, tabs, viewModes, workspace?.root]);
   // The core says which tools a document's language has; they exist only while it is focused as text.
   const tools: DocumentCapabilities | null = !activeDocument || viewModes[activeDocument.documentId] === "hex" ? null
     : activeDocument.capabilities ?? null;
@@ -493,6 +515,7 @@ export function App() {
           }],
         },
       });
+      structure.revealRaw(activeDocument.documentId);
       setRevealTarget({ documentId: activeDocument.documentId, byteOffset: problem.startByte });
       setMacroRefreshVersion((version) => version + 1);
     } catch (error: unknown) {
@@ -1161,6 +1184,38 @@ export function App() {
       setStatus(errorMessage(error, "Could not change the mode"));
     }
   };
+  /** An explicit Tree or Raw choice. Leaving Tree puts the caret at the selected row. */
+  const chooseStructureMode = async (document: DocumentSummary, mode: StructureMode) => {
+    const place = structurePlaces.current[document.documentId];
+    if (mode === "raw" && place && structure.modeOf(document) === "tree") {
+      await executeCommand({
+        id: "editor.setSelections", context: { windowId: "main", documentId: document.documentId },
+        arguments: { selections: [{ anchorByte: place, activeByte: place }] },
+      }).catch(() => undefined);
+    }
+    structure.chooseMode(document.documentId, mode);
+  };
+  /** Shows the text at a byte for now (Show in Raw, or a problem Tree cannot get past). */
+  const showInRaw = async (document: DocumentSummary, byteOffset: string) => {
+    await executeCommand({
+      id: "editor.setSelections", context: { windowId: "main", documentId: document.documentId },
+      arguments: { selections: [{ anchorByte: byteOffset, activeByte: byteOffset }] },
+    }).catch(() => undefined);
+    structure.revealRaw(document.documentId);
+    setRevealTarget({ documentId: document.documentId, byteOffset });
+  };
+  const treeUnavailable = (document: DocumentSummary, unavailable: StructureUnavailable) => {
+    setStatus(`Tree is unavailable: ${unavailable.reason}`);
+    if (unavailable.problemByte) void showInRaw(document, unavailable.problemByte);
+    else structure.revealRaw(document.documentId);
+  };
+  const toggleStructureMode = () => {
+    if (!activeDocument?.capabilities?.structure) {
+      setStatus("Tree is available for property lists and XML");
+      return;
+    }
+    void chooseStructureMode(activeDocument, structure.modeOf(activeDocument) === "tree" ? "raw" : "tree");
+  };
   const toggleViewMode = (documentId: string) => {
     setViewModes((current) => ({
       ...current, [documentId]: current[documentId] === "hex" ? "text" : "hex",
@@ -1210,6 +1265,7 @@ export function App() {
         id: "editor.setSelections", context: { windowId: "main", documentId: target.documentId },
         arguments: { selections: [{ anchorByte: match.startByte, activeByte: match.endByte }] },
       });
+      structure.revealRaw(target.documentId);
       setRevealTarget({ documentId: target.documentId, byteOffset: match.startByte });
       setStatus(`Opened match in ${target.name}`);
     } catch (error: unknown) {
@@ -1234,6 +1290,7 @@ export function App() {
         id: "editor.setSelections", context,
         arguments: { selections: [{ anchorByte: report.byteOffset, activeByte: report.byteOffset }] },
       });
+      structure.revealRaw(activeDocument.documentId);
       setRevealTarget({ documentId: activeDocument.documentId, byteOffset: report.byteOffset });
       setMacroRefreshVersion((version) => version + 1);
     };
@@ -1245,6 +1302,8 @@ export function App() {
       if (report.beautifyUnavailable) { setStatus(report.beautifyNote ?? "Beautify is not available for this document"); return; }
       if (report.beautifyNote) { setLossyBeautify({ documentId: activeDocument.documentId, note: report.beautifyNote }); return; }
     }
+    // Beautify and Minify rewrite the text: show it while they do.
+    structure.revealRaw(activeDocument.documentId);
     try {
       const updated = await executeCommand<DocumentSummary>({
         id: commandId, context,
@@ -1271,7 +1330,16 @@ export function App() {
       setStatus("Open a text document first");
       return;
     }
-    setEditorAction((previous) => ({ id: (previous?.id ?? 0) + 1, action }));
+    if (treeShowing && (action === "findNext" || action === "findPrevious")) {
+      void findFromTree(activeDocument, action === "findNext" ? "next" : "previous");
+      return;
+    }
+    if (treeShowing && changesRawTextAction(action)) {
+      setStatus(`That command changes the text: ${SWITCH_TO_RAW.toLowerCase()} first`);
+      return;
+    }
+    // Navigation shows the text: Tree gives way to Raw first.
+    structure.inRaw(activeDocument, () => setEditorAction((previous) => ({ id: (previous?.id ?? 0) + 1, action })));
   };
   const workbenchActions: Record<string, (() => void | Promise<void>) | undefined> = {
     ...Object.fromEntries(Object.entries(EDITOR_ACTIONS).map(([commandId, action]) => [commandId, () => sendEditorAction(action)])),
@@ -1293,6 +1361,7 @@ export function App() {
     "workbench.moveTabRight": () => shiftTab(1),
     "view.toggleLineChangeIndicators": toggleLineChangeDefault,
     "view.toggleWordWrap": () => toggleView("wordWrap", "Word wrap"),
+    "view.toggleStructureMode": toggleStructureMode,
     "view.toggleWhitespace": () => toggleView("showWhitespace", "Show whitespace"),
     "view.toggleLineEndings": () => toggleView("showLineEndings", "Show line endings"),
     "view.toggleLineNumbers": () => toggleView("lineNumbers", "Line numbers"),
@@ -1330,6 +1399,10 @@ export function App() {
 
   const runPaletteCommand = async (command: CommandDescriptor) => {
     if (!sessionReady) { setStatus("Restoring the previous session…"); return; }
+    if (rawTextOff(command.id)) {
+      setStatus(`${commandTitle(command.id)} changes the text: ${SWITCH_TO_RAW.toLowerCase()} first`);
+      return;
+    }
     setPaletteOpen(false);
     setPaletteQuery("");
     try {
@@ -1462,13 +1535,34 @@ export function App() {
     }).catch(() => undefined);
   };
 
+  /**
+   * Find Next or Previous (menu, palette, or F3) while Tree shows: the text
+   * editor is not mounted, so its last query is gone. Repeat the last search
+   * sent from Find, starting at the selected row, or open Find if there was none.
+   */
+  const findFromTree = async (document: DocumentSummary, action: "next" | "previous") => {
+    const last = lastSearch.current;
+    if (!last?.query) { openFindPanel("find"); return; }
+    const place = structurePlaces.current[document.documentId];
+    if (place) {
+      await executeCommand({
+        id: "editor.setSelections", context: { windowId: "main", documentId: document.documentId },
+        arguments: { selections: [{ anchorByte: place, activeByte: place }] },
+      }).catch(() => undefined);
+    }
+    searchInEditor({ ...last, action, within: undefined, highlight: undefined });
+  };
+
   /** Sends a find or replace action to the editor in the focused pane. */
   const searchInEditor = (request: Omit<SearchRequest, "id">) => {
     if (!activeDocument || viewModes[activeDocument.documentId] === "hex") {
       if (request.action !== "highlight") setStatus("Open a text document to search in");
       return;
     }
-    setSearchRequest((previous) => ({ ...request, id: (previous?.id ?? 0) + 1 }));
+    lastSearch.current = request;
+    // Live highlighting while typing in Find is for the text; it does not leave Tree.
+    if (request.action === "highlight" && structure.modeOf(activeDocument) === "tree") return;
+    structure.inRaw(activeDocument, () => setSearchRequest((previous) => ({ ...request, id: (previous?.id ?? 0) + 1 })));
   };
 
   const copyPath = (document: DocumentSummary) => {
@@ -1543,7 +1637,7 @@ export function App() {
         caption: TOOLBAR_CAPTIONS[commandId] ?? command.title.replace(/…$/, ""),
         icon: iconForCommand(commandId), shortcut: shortcutFor(commandId) || undefined,
         essential: commandId.startsWith("file."),
-        disabled: !sessionReady || (needsDocument(commandId) && !activeDocument),
+        disabled: !sessionReady || (needsDocument(commandId) && !activeDocument) || rawTextOff(commandId),
         onSelect: () => runById(commandId),
       }] : [];
     }),
@@ -1567,7 +1661,7 @@ export function App() {
   ];
   const fileMenu: MenuItem[] = customization.menu.map((entry) => entry.kind === "separator" ? entry : {
     label: commandTitle(entry.command), shortcut: shortcutFor(entry.command),
-    disabled: needsDocument(entry.command) && !activeDocument,
+    disabled: (needsDocument(entry.command) && !activeDocument) || rawTextOff(entry.command),
     onSelect: () => runById(entry.command),
   });
   // Reload and Close File are always offered, even in a customized menu that omits them.
@@ -1609,6 +1703,8 @@ export function App() {
   const viewMenu: MenuItem[] = [
     { label: "Line Change Indicators", checked: lineChangeDefault, shortcut: shortcutFor("view.toggleLineChangeIndicators"),
       onSelect: () => runById("view.toggleLineChangeIndicators") },
+    { label: "Tree View", checked: structure.modeOf(activeDocument) === "tree", disabled: !activeDocument?.capabilities?.structure,
+      onSelect: () => runById("view.toggleStructureMode") },
     { label: "Word Wrap", checked: viewOptions.wordWrap, shortcut: shortcutLabel("Alt+Z"), onSelect: () => runById("view.toggleWordWrap") },
     { label: "Show Whitespace", checked: viewOptions.showWhitespace, onSelect: () => runById("view.toggleWhitespace") },
     { label: "Show Line Endings", checked: viewOptions.showLineEndings, onSelect: () => runById("view.toggleLineEndings") },
@@ -1690,6 +1786,16 @@ export function App() {
 
   const renderView = (document: DocumentSummary, pane: PaneNode, active: boolean, ordinal: number, total: number) => {
     const viewId = total > 1 ? `pane ${ordinal}` : "primary";
+    const structureMode = structure.modeOf(document);
+    if (viewModes[document.documentId] !== "hex" && structureMode === "tree") {
+      return <StructureView key={`${pane.id}-tree-${documentEpochs[document.documentId] ?? 0}`} document={document}
+        active={active} onStatus={setStatus}
+        onChooseMode={(mode) => void chooseStructureMode(document, mode)}
+        onShowInRaw={(byteOffset) => void showInRaw(document, byteOffset)}
+        onUnavailable={(unavailable) => treeUnavailable(document, unavailable)}
+        onPlace={(byteOffset) => { structurePlaces.current[document.documentId] = byteOffset; }}
+        onFindNext={(previous) => sendEditorAction(previous ? "findPrevious" : "findNext")} />;
+    }
     return viewModes[document.documentId] === "hex"
       ? <HexViewport key={`${pane.id}-${macroRefreshVersion}-${documentEpochs[document.documentId] ?? 0}`} document={document} onDocumentChange={upsertDocument}
           onStatus={setStatus} viewId={pane.id} />
@@ -1708,6 +1814,8 @@ export function App() {
           onMarkdownView={active ? (viewing) => setMarkdownViewing(viewing ? document.documentId : null) : undefined}
           onToggleReadOnly={() => void toggleReadOnly(document.documentId)}
           onToggleHexMode={() => toggleViewMode(document.documentId)}
+          structureMode={structureMode ?? undefined}
+          onChooseStructureMode={(mode) => void chooseStructureMode(document, mode)}
           onCopyPath={() => copyPath(document)}
           onClipboardText={rememberClipboard}
           insertRequest={active ? insertRequest : undefined}
@@ -1881,7 +1989,8 @@ export function App() {
           onClick={(event) => openLineEndingMenu(event.currentTarget)}>{lineEndingLabel}</button> : <span>LF</span>}
       </footer>
 
-      {paletteOpen ? <CommandPalette palette={palette} onRun={runPaletteCommand} /> : null}
+      {paletteOpen ? <CommandPalette palette={palette} onRun={runPaletteCommand}
+        disabledReason={(commandId) => rawTextOff(commandId) ? SWITCH_TO_RAW : undefined} /> : null}
       {recentPicker}
       {quickPicker}
       {historyPicker}

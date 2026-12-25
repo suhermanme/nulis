@@ -56,6 +56,11 @@ mod recovery;
 mod replace_in_files;
 mod search;
 mod selections;
+mod structure;
+pub use structure::{
+    StructureDetails, StructureFilterResult, StructureLocation, StructurePage,
+    StructureResolveResult, StructureRowView, StructureState,
+};
 mod tools;
 mod types;
 mod viewport;
@@ -81,10 +86,11 @@ pub use types::{
     DocumentSummary, FileSearchScope, FindDirection, FindResult, HexCaret, HexClipboardPayload,
     HexCursor, HexEditResult, HexViewportRequest, HexViewportRow, HexViewportSnapshot,
     LanguageCapabilities, LanguageConflict, LanguageDescriptor, MarkdownPreviewSource,
-    RecoveryCandidate, RectangularSelection, ReplaceAllResult, Selection, SyntaxBracketPair,
-    SyntaxFold, SyntaxHighlight, SyntaxSnapshot, SyntaxSymbol, TextEncoding, TextTransform,
-    ValidationReport, ViewportAtRequest, ViewportCursor, ViewportLine, ViewportLineRequest,
-    ViewportRequest, ViewportSnapshot, WorkspaceSearchMatch, WorkspaceSearchResult,
+    RecoveryCandidate, RectangularSelection, ReplaceAllResult, Selection, StructureCapability,
+    SyntaxBracketPair, SyntaxFold, SyntaxHighlight, SyntaxSnapshot, SyntaxSymbol, TextEncoding,
+    TextTransform, ValidationReport, ViewportAtRequest, ViewportCursor, ViewportLine,
+    ViewportLineRequest, ViewportRequest, ViewportSnapshot, WorkspaceSearchMatch,
+    WorkspaceSearchResult,
 };
 use viewport::viewport_lines;
 
@@ -249,6 +255,8 @@ pub struct DocumentManager {
     /// Configured language servers and the ones running.
     servers: crate::language_servers::LanguageServers,
     sessions: Mutex<BTreeMap<DocumentId, EditorSession>>,
+    /// Structure trees, built only for Tree and kept for the current revision.
+    structure_cache: Mutex<BTreeMap<DocumentId, structure::CachedStructure>>,
 }
 
 impl Default for DocumentManager {
@@ -288,6 +296,7 @@ impl DocumentManager {
             language_servers: std::sync::RwLock::new(BTreeMap::new()),
             servers: crate::language_servers::LanguageServers::new(approvals),
             sessions: Mutex::new(BTreeMap::new()),
+            structure_cache: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -707,6 +716,7 @@ impl DocumentManager {
             .remove(document_id)
             .ok_or_else(|| EditorError::UnknownDocument(document_id.clone()))?;
         drop(sessions);
+        self.forget_structure(document_id);
         if let Some(path) = session.additions_path {
             let _ = remove_if_present(&path);
         }

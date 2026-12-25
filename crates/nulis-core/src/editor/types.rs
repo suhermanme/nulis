@@ -135,6 +135,19 @@ pub struct DocumentCapabilities {
     /// The approved language server for the document's language, by ID.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language_server: Option<String>,
+    /// A tree view of the document's structure, and the mode it opens in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub structure: Option<StructureCapability>,
+}
+
+/// The Tree | Raw switch a document offers.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StructureCapability {
+    /// "plist" or "xml".
+    pub kind: String,
+    /// "tree" or "raw": the mode shown until the user chooses one.
+    pub default_mode: String,
 }
 
 impl DocumentCapabilities {

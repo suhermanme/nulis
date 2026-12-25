@@ -17,7 +17,7 @@ use nulis_language::indent::{
 use nulis_language::{
     CapabilityKind, CapabilityRegistry, DocumentText, FormatAssessment, FormatMode, FormatOutcome,
     Formatter, PreviewProvider, Provider, ProviderError, ProviderId, ProviderInfo, ProviderOrigin,
-    TextProblem, Validator,
+    StructureProvider, TextProblem, Validator,
 };
 use nulis_syntax::LanguageId;
 use std::sync::Arc;
@@ -181,6 +181,25 @@ impl Formatter for YamlFormatter {
     }
 }
 
+/// The mode each structure kind opens in, the first time a document of
+/// that kind is shown. The owner may change these; nothing else decides it.
+pub(crate) const STRUCTURE_DEFAULTS: &[(&str, &str)] = &[("plist", "tree"), ("xml", "raw")];
+
+struct BuiltinStructure(&'static str);
+
+impl StructureProvider for BuiltinStructure {
+    fn kind(&self) -> &str {
+        self.0
+    }
+
+    fn default_mode(&self) -> &str {
+        STRUCTURE_DEFAULTS
+            .iter()
+            .find(|(kind, _)| *kind == self.0)
+            .map_or("raw", |(_, mode)| mode)
+    }
+}
+
 struct MarkdownPreview;
 
 impl PreviewProvider for MarkdownPreview {
@@ -304,6 +323,24 @@ pub fn builtin_registry() -> CapabilityRegistry {
                 "Markdown",
             ),
             Provider::Preview(Arc::new(MarkdownPreview)),
+        ),
+        (
+            info(
+                "builtin.plist.structure",
+                CapabilityKind::Structure,
+                &["plist"],
+                "Tree view",
+            ),
+            Provider::Structure(Arc::new(BuiltinStructure("plist"))),
+        ),
+        (
+            info(
+                "builtin.xml.structure",
+                CapabilityKind::Structure,
+                &["xml"],
+                "Tree view",
+            ),
+            Provider::Structure(Arc::new(BuiltinStructure("xml"))),
         ),
     ];
     let mut registry = CapabilityRegistry::new();

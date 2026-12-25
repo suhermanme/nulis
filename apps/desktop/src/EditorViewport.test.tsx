@@ -1,8 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
-import { afterEach, beforeAll, expect, test, vi } from "vitest";
-import { useState } from "react";
-import type { DocumentSummary, ViewportSnapshot } from "./contracts";
+import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import { useRef, useState } from "react";
+import type { DocumentSummary, SearchRequest, ViewportSnapshot } from "./contracts";
+import type { EditorActionName } from "./commands";
+import { useStructureModes } from "./useStructureModes";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { appendedClipboard, EditorViewport, formatDateTime } from "./EditorViewport";
 import { executeCommand, getDocumentMap, getMarkdownPreviewSource, getViewport, getViewportAt, getViewportLine } from "./ipc";
@@ -2328,4 +2330,138 @@ test("Page Down scrolls a screen instead of jumping to another window", async ()
   fireEvent.keyDown(screen.getByRole("textbox", { name: "Long editor" }), { key: "PageDown" });
   expect(surface.scrollTop).toBe(220 - 22);
   expect(getViewport).toHaveBeenCalledTimes(1);
+});
+
+// Requests that reach a text editor before its first viewport (just after a
+// remount, or after Tree gives way to Raw) wait for it, and run once.
+describe("requests sent before the first viewport", () => {
+  const twoLines = (): ViewportSnapshot => ({
+    documentId: "document-1", revision: "0", documentByteLen: "7", encoding: "utf8",
+    lines: [
+      { line: "1", startByte: "0", endByte: "4", text: "one", sourceByteWidths: [1, 1, 1], continuation: false, truncated: false },
+      { line: "2", startByte: "4", endByte: "7", text: "two", sourceByteWidths: [1, 1, 1], continuation: false, truncated: false },
+    ],
+    selections: [{ anchorByte: "0", activeByte: "3" }],
+    bookmarks: [],
+  } as ViewportSnapshot);
+  /** Holds back every viewport answer until the test lets them through. */
+  const delayFirstViewport = () => {
+    let release = () => undefined as void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    vi.mocked(getViewport).mockReset().mockImplementation(async () => { await gate; return twoLines(); });
+    return () => act(async () => { release(); await gate; });
+  };
+  const calls = (id: string) => vi.mocked(executeCommand).mock.calls.filter(([request]) => request.id === id);
+  const answerLikeCore = () => vi.mocked(executeCommand).mockImplementation(async (request) => {
+    if (request.id === "editor.lineOperation") return { document: lineSummary, selections: [{ anchorByte: "4", activeByte: "4" }] };
+    if (request.id === "search.find") return { selection: { anchorByte: "4", activeByte: "7" }, wrapped: false };
+    return lineSummary;
+  });
+  const document = { documentId: "document-1", name: "Untitled", byteLen: "7", revision: "0", encoding: "utf8" as const };
+
+  test("a line operation, a transform, and a paste wait for the first viewport and run once", async () => {
+    answerLikeCore();
+    const release = delayFirstViewport();
+    const onStatus = vi.fn();
+    const props = { document, onDocumentChange: () => undefined, onStatus };
+    const { rerender } = render(<EditorViewport {...props} />);
+    rerender(<EditorViewport {...props} editorAction={{ id: 1, action: "sortAscending" }} />);
+    rerender(<EditorViewport {...props} editorAction={{ id: 2, action: "uppercase" }} />);
+    rerender(<EditorViewport {...props} editorAction={{ id: 2, action: "uppercase" }} insertRequest={{ id: 1, text: "pasted" }} />);
+    await act(async () => { await Promise.resolve(); });
+    expect(calls("editor.lineOperation")).toHaveLength(0);
+    expect(calls("editor.transformSelections")).toHaveLength(0);
+    expect(calls("editor.insertText")).toHaveLength(0);
+    expect(onStatus).not.toHaveBeenCalledWith("Sorted lines ascending");
+
+    await release();
+    await waitFor(() => expect(calls("editor.insertText")).toHaveLength(1));
+    expect(calls("editor.insertText")[0]?.[0].arguments).toMatchObject({ text: "pasted" });
+    // Two requests before the first viewport: the newer one replaces the older, as a fast typist would expect.
+    await waitFor(() => expect(calls("editor.transformSelections")).toHaveLength(1));
+    expect(calls("editor.transformSelections")[0]?.[0].arguments).toMatchObject({ transform: "uppercase" });
+
+    // Later renders and viewport refreshes do not repeat them.
+    rerender(<EditorViewport {...props} editorAction={{ id: 2, action: "uppercase" }} insertRequest={{ id: 1, text: "pasted" }} />);
+    await act(async () => { await Promise.resolve(); });
+    expect(calls("editor.transformSelections")).toHaveLength(1);
+    expect(calls("editor.insertText")).toHaveLength(1);
+
+    rerender(<EditorViewport {...props} editorAction={{ id: 3, action: "sortAscending" }} insertRequest={{ id: 1, text: "pasted" }} />);
+    await waitFor(() => expect(calls("editor.lineOperation")).toHaveLength(1));
+    expect(calls("editor.lineOperation")[0]?.[0].arguments).toMatchObject({ operation: "sortAscending" });
+  });
+
+  test("a line operation that could not run says so instead of reporting success", async () => {
+    vi.mocked(getViewport).mockReset().mockRejectedValue(new Error("the core is busy"));
+    const onStatus = vi.fn();
+    const props = { document, onDocumentChange: () => undefined, onStatus };
+    const { rerender } = render(<EditorViewport {...props} />);
+    rerender(<EditorViewport {...props} editorAction={{ id: 1, action: "sortAscending" }} />);
+    await act(async () => { await Promise.resolve(); });
+    // No viewport, so it never ran and claimed nothing.
+    expect(calls("editor.lineOperation")).toHaveLength(0);
+    expect(onStatus).not.toHaveBeenCalledWith("Sorted lines ascending");
+  });
+
+  /** Like the workbench: Tree until a request needs the text, then Raw. */
+  function TreeThenRaw() {
+    const shown = {
+      ...document, name: "Info.plist", languageId: "plist",
+      capabilities: { structure: { kind: "plist", defaultMode: "tree" } },
+    } as DocumentSummary;
+    const structure = useStructureModes(shown);
+    const [searchRequest, setSearchRequest] = useState<SearchRequest>();
+    const [editorAction, setEditorAction] = useState<{ id: number; action: EditorActionName }>();
+    const lastSearch = useRef<Omit<SearchRequest, "id"> | null>(null);
+    const search = (request: Omit<SearchRequest, "id">) => {
+      lastSearch.current = request;
+      structure.inRaw(shown, () => setSearchRequest((previous) => ({ ...request, id: (previous?.id ?? 0) + 1 })));
+    };
+    if (structure.modeOf(shown) === "tree") {
+      return <div>
+        <button type="button" onClick={() => search({ action: "next", query: "two", replacement: "", regex: false, caseSensitive: false })}>
+          Find Next in the Find window</button>
+        <div role="treegrid" aria-label="tree" tabIndex={0} onKeyDown={(event) => {
+          if (event.key === "F3" && lastSearch.current) search({ ...lastSearch.current, action: "next" });
+        }} />
+      </div>;
+    }
+    return <div>
+      <button type="button" onClick={() => structure.chooseMode(shown.documentId, "tree")}>Back to Tree</button>
+      <EditorViewport document={shown} onDocumentChange={() => undefined} onStatus={() => undefined}
+        searchRequest={searchRequest} editorAction={editorAction}
+        onOpenFind={() => setEditorAction(undefined)} />
+    </div>;
+  }
+
+  test("Find Next from the Find window and F3 from Tree each search once, after the text editor is ready", async () => {
+    answerLikeCore();
+    let release = delayFirstViewport();
+    render(<TreeThenRaw />);
+    fireEvent.click(screen.getByRole("button", { name: "Find Next in the Find window" }));
+    await screen.findByRole("button", { name: "Back to Tree" });
+    await act(async () => { await Promise.resolve(); });
+    expect(calls("search.find")).toHaveLength(0);
+    await release();
+    await waitFor(() => expect(calls("search.find")).toHaveLength(1));
+    expect(calls("search.find")[0]?.[0].arguments).toMatchObject({ query: "two", direction: "next" });
+
+    // Back to Tree; F3 there repeats the search once the new text editor has its viewport.
+    fireEvent.click(screen.getByRole("button", { name: "Back to Tree" }));
+    release = delayFirstViewport();
+    fireEvent.keyDown(screen.getByRole("treegrid", { name: "tree" }), { key: "F3" });
+    await screen.findByRole("button", { name: "Back to Tree" });
+    await act(async () => { await Promise.resolve(); });
+    expect(calls("search.find")).toHaveLength(1);
+    await release();
+    const editor = await screen.findByRole("textbox", { name: "Info.plist editor" });
+    await waitFor(() => expect(calls("search.find")).toHaveLength(2));
+    expect(calls("search.find")[1]?.[0].arguments).toMatchObject({ query: "two", direction: "next" });
+
+    // F3 in the text editor itself still knows the query after the remount.
+    fireEvent.keyDown(editor, { key: "F3" });
+    await waitFor(() => expect(calls("search.find")).toHaveLength(3));
+    expect(calls("search.find")[2]?.[0].arguments).toMatchObject({ query: "two" });
+  });
 });

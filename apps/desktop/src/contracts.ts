@@ -1,5 +1,5 @@
 /** Versioned JSON-compatible values mirrored from nulis-core's public IPC DTOs. */
-export const IPC_PROTOCOL_VERSION = 49 as const;
+export const IPC_PROTOCOL_VERSION = 50 as const;
 
 export type ThemeKind = "dark" | "light";
 
@@ -386,6 +386,95 @@ export interface DocumentCapabilities {
   completion?: "auto" | "manual";
   /** The approved language server for the document's language, by ID. */
   languageServer?: string;
+  /** Tree mode, for a property list or XML document. */
+  structure?: StructureCapability;
+}
+
+/** Tree mode for a document: which tree, and the mode it opens in. */
+export interface StructureCapability {
+  kind: "plist" | "xml";
+  defaultMode: StructureMode;
+}
+
+/** Tree shows a document as rows; Raw is the text editor. */
+export type StructureMode = "tree" | "raw";
+
+export type StructureRowKind = "dictionary" | "array" | "string" | "integer" | "real" | "boolean"
+  | "date" | "data" | "element" | "attribute" | "text" | "comment" | "cData" | "instruction" | "doctype";
+
+/** One row of Tree, as `structure.children` and the other structure commands return it. */
+export interface StructureRow {
+  /** Valid only at the revision it was read at. */
+  id: number;
+  kind: StructureRowKind;
+  depth: number;
+  /** Position among its parent's children. */
+  index: number;
+  childCount: number;
+  /** A dictionary key, element or attribute name, or instruction target. */
+  key?: string;
+  /** The shown value, cut to 200 characters. */
+  value?: string;
+  valueTruncated?: boolean;
+  /** Tree cannot edit it, but Raw can. */
+  readOnly?: boolean;
+  /** Whitespace is kept (`xml:space="preserve"`). */
+  preserve?: boolean;
+  startByte: string;
+  endByte: string;
+}
+
+/** Whether Tree can show a document, as `structure.state` reports it. */
+export interface StructureState {
+  revision: string;
+  kind: "plist" | "xml";
+  available: boolean;
+  reason?: string;
+  /** Where the first problem is, as a decimal byte offset. */
+  problemByte?: string;
+  rootCount: number;
+  rowCount: number;
+}
+
+export interface StructurePage {
+  revision: string;
+  rows: StructureRow[];
+  total: number;
+}
+
+export interface StructureLocation {
+  revision: string;
+  /** From the top row down to the row containing the offset; empty when none does. */
+  ancestry: StructureRow[];
+}
+
+export interface StructureFilterResult {
+  revision: string;
+  /** Matching rows and their ancestors, in document order. */
+  rows: StructureRow[];
+  matched: number[];
+  truncated: boolean;
+}
+
+/** A row's place, for finding it again at a later revision. */
+export interface StructurePathStep {
+  index: number;
+  key?: string;
+  name?: string;
+  /** How many children the parent had. */
+  siblings: number;
+}
+
+export interface StructureResolveResult {
+  revision: string;
+  rows: (StructureRow | null)[];
+}
+
+export interface StructureDetails {
+  revision: string;
+  /** A JSON Pointer for a property list, an XPath for XML. */
+  path: string;
+  value?: string;
 }
 
 /** One configured language server, as `lsp.state` lists it. */
@@ -429,7 +518,7 @@ export interface DocumentProblems {
 }
 
 export type CapabilityKind = "highlight" | "comment" | "indentation" | "completion" | "diagnostics"
-  | "format" | "compact" | "preview" | "commands" | "symbols";
+  | "format" | "compact" | "preview" | "commands" | "symbols" | "structure";
 
 /** A language and the capabilities Settings can switch off for it. */
 export interface LanguageCapabilities {
@@ -732,6 +821,8 @@ export interface WorkbenchSession {
   viewModes: Record<string, "text" | "hex">;
   /** Languages chosen with View As, by document reference; omitted when empty. */
   languages?: Record<string, string>;
+  /** Tree or Raw, chosen with the switch, by document reference; omitted when empty. */
+  structureModes?: Record<string, StructureMode>;
 }
 
 export interface CustomizationState {
