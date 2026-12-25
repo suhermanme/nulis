@@ -97,7 +97,11 @@ Promise.resolve()
     context
         .eval(Source::from_bytes(&program))
         .map_err(|error| PluginError::Execution(error.to_string()))?;
-    context.run_jobs();
+    // The plugin runs inside promise jobs; an error the program cannot catch
+    // (a runtime limit) ends them, and is the run's real failure.
+    context
+        .run_jobs()
+        .map_err(|error| PluginError::Execution(error.to_string()))?;
     let encoded = context
         .eval(Source::from_bytes("globalThis.__nulisComplete"))
         .map_err(|error| PluginError::Execution(error.to_string()))?
@@ -353,6 +357,9 @@ function activate(nulis, context) {
             command: None,
             arguments: Vec::new(),
         });
-        assert!(runaway.is_err());
+        assert!(
+            matches!(&runaway, Err(crate::PluginError::Execution(message)) if message.contains("RuntimeLimit")),
+            "{runaway:?}"
+        );
     }
 }

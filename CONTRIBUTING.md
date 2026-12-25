@@ -4,7 +4,7 @@ Thank you for helping. This page covers setting up, what a change must pass, the
 
 ## Setting up
 
-You need Rust 1.90 or later, Node.js 24 (`.nvmrc` names it) with npm 11, a C compiler, and what Tauri 2 needs on your system; [Building from source](README.md#building-from-source) in the README lists them. Then:
+You need Rust 1.91 or later, Node.js 24 (`.nvmrc` names it) with npm 11, a C compiler, and what Tauri 2 needs on your system; [Building from source](README.md#building-from-source) in the README lists them. Then:
 
 ```sh
 git clone https://github.com/suhermanme/nulis.git nulis
