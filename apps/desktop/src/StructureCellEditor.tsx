@@ -43,7 +43,8 @@ export function base64ToHex(base64: string): string | null {
 export function hexToBase64(hex: string): string | null {
   const compact = hex.replace(/\s+/g, "");
   const digits = /^0x/i.test(compact) ? compact.slice(2) : compact;
-  if (digits.length === 0 || digits.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(digits)) return null;
+  // No digits is empty Data, as in the core.
+  if (digits.length % 2 !== 0 || !/^[0-9a-f]*$/i.test(digits)) return null;
   const bytes = new Uint8Array(digits.length / 2);
   for (let at = 0; at < bytes.length; at += 1) bytes[at] = Number.parseInt(digits.slice(at * 2, at * 2 + 2), 16);
   // In chunks: one call with a million arguments overflows the stack.
@@ -110,8 +111,12 @@ export function StructureCellEditor({ row, field, initial, fields, onCommit, onC
     inputRef.current?.focus();
     if (inputRef.current instanceof HTMLTextAreaElement) inputRef.current.select();
   }, []);
-  // Runs before the element leaves the page, so a blur from its removal is ignored.
-  useLayoutEffect(() => () => { gone.current = true; }, []);
+  // The cleanup runs before the element leaves the page, so a blur from its
+  // removal is ignored. StrictMode mounts twice: each mount starts live again.
+  useLayoutEffect(() => {
+    gone.current = false;
+    return () => { gone.current = true; };
+  }, []);
 
   const lines = draft.split("\n").length;
   const tall = lines > 1 || problem !== null;
@@ -145,6 +150,8 @@ export function StructureCellEditor({ row, field, initial, fields, onCommit, onC
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     event.stopPropagation();
+    // An input method is composing: its Enter, Escape and Tab are its own.
+    if (event.nativeEvent.isComposing) return;
     if (event.key === "Enter" && event.shiftKey && multiline) return; // A new line, typed by the textarea.
     if (event.key === "Enter") { event.preventDefault(); void commit(null); }
     else if (event.key === "Escape") { event.preventDefault(); cancel(); }

@@ -142,3 +142,33 @@ fn characters_xml_does_not_allow_are_refused_by_name() {
         }
     }
 }
+
+#[test]
+fn a_duplicated_key_with_a_line_break_follows_the_document_line_ending() {
+    let (_root, manager) = manager();
+    let id = open(&manager, FIXTURE);
+    let count = row(&manager, &id, &["Count"]);
+    let at = manager.structure_state(&id).expect("state").revision;
+    manager
+        .structure_edit(
+            &id,
+            at,
+            &StructureEdit::SetKey {
+                row: count,
+                key: "two\nlines".into(),
+            },
+        )
+        .expect("key");
+    let count = row(&manager, &id, &["two\nlines"]);
+    let at = manager.structure_state(&id).expect("state").revision;
+    manager
+        .structure_edit(&id, at, &StructureEdit::Duplicate { row: count })
+        .expect("duplicate");
+    let after = text(&manager, &id);
+    assert!(after.contains("<key>two\r\nlines copy</key>"), "{after}");
+    assert!(
+        !after.replace("\r\n", "").contains('\n'),
+        "only CRLF line endings"
+    );
+    validate_plist(&after).expect("valid");
+}

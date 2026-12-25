@@ -976,3 +976,20 @@ test("a multi-line value edited in Tree keeps every line break", async () => {
   fireEvent.keyDown(input, { key: "Enter" });
   await waitFor(() => expect(core.edits).toEqual([{ action: "setValue", row: 1, value: "line 1\nline X\nline 3" }]));
 });
+
+test("a value holding a carriage return is not edited in the cell; Show in Raw is offered", async () => {
+  core.load({ kind: "dictionary", entries: [["Line", { kind: "string", value: "a\rb" }]] }, 0);
+  const onShowInRaw = vi.fn();
+  renderPanes(1, { onShowInRaw });
+  await waitFor(() => expect(paneRow(0, "Root")).toBeDefined());
+  pressIn(0, "ArrowRight");
+  await waitFor(() => expect(paneRow(0, "Line")).toBeDefined());
+  fireEvent.mouseDown(paneRow(0, "Line")!, { button: 0 });
+  pressIn(0, "Enter");
+  const dialog = await screen.findByRole("dialog", { name: /can't be edited in Tree/ });
+  expect(dialog).toHaveTextContent(/carriage return/);
+  expect(screen.queryByRole("textbox")).toBeNull();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Show in Raw" }));
+  expect(onShowInRaw).toHaveBeenCalledWith(core.rowAt([0]).startByte);
+  expect(core.edits).toEqual([]);
+});

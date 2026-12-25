@@ -5,6 +5,7 @@ Second milestone of `docs/IMPROVEMENT_PLAN_7.md` (ADR-0027), approved by the own
 2. The interface, measurement and docs.
 3. The stale-tree fix carried into Tree edits (see "Carried from the M56 stale-tree fix" below).
 4. The fixes from the owner's review of `d7d9360` (see "Review fixes" below).
+5. The small fixes from the owner's review of `8f08ebf` (see "Second review fixes" below).
 
 The branch is pushed for review. The version is unchanged (0.6.0).
 
@@ -76,9 +77,9 @@ M57 is the first milestone that changes files. Every Tree edit is a splice of th
 ## Checks run (macOS, 2026-12-25)
 
 - `cargo fmt --all --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings`: clean.
-- `cargo test --workspace --locked`: 533 passed, 0 failed, 3 ignored (the measurements). That is 28 more than M56 with its fix.
+- `cargo test --workspace --locked`: 534 passed, 0 failed, 3 ignored (the measurements). That is 29 more than M56 with its fix.
 - `npm run lint` and `npm run typecheck`: clean.
-- Vitest: desktop 32 files, 341 tests (314 on M56 with its fix); SDK 1 file, 2 tests.
+- Vitest: desktop 32 files, 345 tests (314 on M56 with its fix); SDK 1 file, 2 tests.
 - `npm run frontend:build --workspace @nulis/desktop`: green, with Vite's existing chunk-size warning.
 - `python3 .github/scripts/check-links.py`: 0 broken links.
 
@@ -222,7 +223,7 @@ The review ran 9,600 random edits against Python's XML parser, and the edit engi
    - **How line breaks inside values are written:**
      - A line break is written with the document's own line ending, so CRLF in a CRLF file.
      - Reading follows XML: CRLF and a lone CR in the file read as LF. That way a CRLF file's multi-line value shows with LF, compares equal when confirmed unchanged, and round-trips.
-     - A CR that is not part of a line break is written as `&#13;`, and `&#13;` reads back as CR.
+     - A CR that is not part of a line break is written as `&#13;`, and `&#13;` reads back as CR. (Since the second review the cell does not open such a value at all; see below. The core rule still holds for any other caller.)
      - The reading rule lives in `decode_entities`, so keys, values, the filter and key matching all agree. CDATA follows it too, through `plain_text`.
    - Tests:
      - core `changing_one_character_of_a_multi_line_value_keeps_every_line_break` (CRLF and LF files; confirming unchanged is no edit; one character changed keeps every line break; undo restores the bytes);
@@ -256,6 +257,24 @@ The review ran 9,600 random edits against Python's XML parser, and the edit engi
      - "an editor taken away (a re-read, a closed view) never commits". This one already passed on `d7d9360`.
 
 Every new test except that last one failed on `d7d9360`: 4 core tests and 12 interface tests.
+
+## Second review fixes (owner's review of `8f08ebf`, 2026-12-25)
+
+The four fixes above were accepted. Five small problems followed. For each I wrote a test first, saw it fail on `8f08ebf`, and then fixed it.
+
+1. **StrictMode.**
+   - The problem: `main.tsx` renders inside `<StrictMode>`, which mounts components twice in development. The first mount's layout cleanup set `gone`, and the second mount never cleared it, so Enter and Escape did nothing in `npm run dev`. Release builds were not affected.
+   - The fix: the layout effect sets `gone.current = false` when it runs.
+   - Test: "Enter and Escape work under StrictMode, as the app runs in development".
+2. **Input methods.** Enter, Escape and Tab are ignored while `event.nativeEvent.isComposing` is true, as in the text editor. Test: "Enter, Escape and Tab are ignored while an input method is composing".
+3. **Empty Data.** `hexToBase64` treats no digits (empty, spaces, or a bare `0x`) as empty Data, as the core does. Test: "empty Data switches to hex and back as empty Data". The earlier bad-hex test now uses `0x4` instead of `0x`, which the core accepts as empty.
+4. **A lone CR.**
+   - The problem: a text box turns a lone CR into LF.
+   - The fix: a key or value that contains a CR (from `&#13;` in the file) is not opened in the cell. A dialog says why ("This value can't be edited in Tree", the carriage return, and that a text box would turn it into a line break) and offers **Show in Raw**, which puts the caret at the row. Nothing is changed.
+   - Test: "a value holding a carriage return is not edited in the cell; Show in Raw is offered".
+5. **Duplicate's key.**
+   - The fix: `duplicate` writes the new key with `escape_text`, so a line break in a key follows the document's line ending. `escape` had no callers left and is removed.
+   - Test: core `a_duplicated_key_with_a_line_break_follows_the_document_line_ending` (CRLF file: the copy is `<key>two\r\nlines copy</key>`, only CRLF line endings, valid).
 
 ## Differences from the plan
 

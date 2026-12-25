@@ -3,7 +3,8 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { StructureRow } from "./contracts";
-import { StructureCellEditor, base64ToHex } from "./StructureCellEditor";
+import { StrictMode } from "react";
+import { StructureCellEditor, base64ToHex, hexToBase64 } from "./StructureCellEditor";
 
 afterEach(cleanup);
 
@@ -71,7 +72,7 @@ test("hex with an incomplete or invalid pair stays as typed, in Hex, and says wh
   render(<StructureCellEditor row={data} field="value" initial="SGk=" fields={["value"]} onCommit={accept()} onCancel={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: "Show as hex" }));
   const input = screen.getByRole("textbox", { name: "Value" });
-  for (const typed of ["48 zz", "48 6Z", "48 6", "0x"]) {
+  for (const typed of ["48 zz", "48 6Z", "48 6", "0x4"]) {
     fireEvent.change(input, { target: { value: typed } });
     fireEvent.click(screen.getByRole("button", { name: "Show as Base64" }));
     expect(input).toHaveValue(typed);
@@ -138,4 +139,42 @@ test("an editor taken away (a re-read, a closed view) never commits", () => {
   fireEvent.change(input, { target: { value: "unconfirmed" } });
   view.unmount();
   expect(onCommit).not.toHaveBeenCalled();
+});
+
+test("Enter and Escape work under StrictMode, as the app runs in development", async () => {
+  const onCommit = accept();
+  const onCancel = vi.fn();
+  const view = render(<StrictMode><StructureCellEditor row={text("one")} field="value" initial="one" fields={["value"]} onCommit={onCommit} onCancel={onCancel} /></StrictMode>);
+  let input = screen.getByRole("textbox", { name: "Value" });
+  fireEvent.change(input, { target: { value: "two" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(onCommit).toHaveBeenCalledWith(expect.objectContaining({ value: "two" })));
+  view.unmount();
+  render(<StrictMode><StructureCellEditor row={text("one")} field="value" initial="one" fields={["value"]} onCommit={onCommit} onCancel={onCancel} /></StrictMode>);
+  input = screen.getByRole("textbox", { name: "Value" });
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(onCancel).toHaveBeenCalledTimes(1);
+});
+
+test("Enter, Escape and Tab are ignored while an input method is composing", () => {
+  const onCommit = accept();
+  const onCancel = vi.fn();
+  render(<StructureCellEditor row={text("か")} field="value" initial="か" fields={["key", "value"]} onCommit={onCommit} onCancel={onCancel} />);
+  const input = screen.getByRole("textbox", { name: "Value" });
+  for (const key of ["Enter", "Escape", "Tab"]) fireEvent.keyDown(input, { key, isComposing: true });
+  expect(onCommit).not.toHaveBeenCalled();
+  expect(onCancel).not.toHaveBeenCalled();
+});
+
+test("empty Data switches to hex and back as empty Data", () => {
+  expect(hexToBase64("")).toBe("");
+  expect(hexToBase64("  ")).toBe("");
+  expect(hexToBase64("0x")).toBe("");
+  render(<StructureCellEditor row={{ ...data, value: "" }} field="value" initial="" fields={["value"]} onCommit={accept()} onCancel={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Show as hex" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show as Base64" }));
+  const input = screen.getByRole("textbox", { name: "Value" });
+  expect(input).toHaveValue("");
+  expect(input).not.toHaveAttribute("aria-invalid", "true");
+  expect(screen.getByRole("button", { name: "Show as hex" })).toBeInTheDocument();
 });

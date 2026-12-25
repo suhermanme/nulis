@@ -388,20 +388,6 @@ fn escape_text(text: &str, newline: &str) -> Result<String, String> {
     Ok(out)
 }
 
-/// `&`, `<` and `>` as entities: text that reads back as typed.
-pub(crate) fn escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for character in text.chars() {
-        match character {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            other => out.push(other),
-        }
-    }
-    out
-}
-
 const fn is_space(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t')
 }
@@ -1160,7 +1146,10 @@ impl Planner<'_> {
         let mut copy = self.text[spans.start..spans.end].to_owned();
         if let (Some((key_start, key_end)), Some(key)) = (node.key(), self.key_text(&node)) {
             let siblings = self.siblings(&node);
-            let new_key = escape(&self.unique_key(siblings, &format!("{key} copy"), None));
+            let new_key = escape_text(
+                &self.unique_key(siblings, &format!("{key} copy"), None),
+                document_newline(self.text),
+            )?;
             if key_start == key_end && self.text[..key_start].ends_with("/>") {
                 let element_end = key_start - spans.start;
                 copy.replace_range(..element_end, &format!("<key>{new_key}</key>"));

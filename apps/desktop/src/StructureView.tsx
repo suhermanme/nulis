@@ -104,6 +104,8 @@ export function StructureView({
   const editingRef = useRef(editing);
   editingRef.current = editing;
   const [confirm, setConfirm] = useState<{ question: string; edit: StructureEdit } | null>(null);
+  // A value the cell cannot keep exactly: offered in Raw instead.
+  const [rawOffer, setRawOffer] = useState<{ startByte: string; what: string } | null>(null);
   // After an edit in this view: the row to select, and the cell to edit next (Tab).
   const pendingSelect = useRef<string | null>(null);
   const pendingField = useRef<StructureField | null>(null);
@@ -161,6 +163,12 @@ export function StructureView({
         onStatus(error instanceof Error ? error.message : "Could not read the value");
         return;
       }
+    }
+    // A text box turns a lone carriage return (`&#13;` in the file) into a
+    // line break, so saving would change it silently: edit it in Raw instead.
+    if (field !== "type" && initial.includes("\r")) {
+      setRawOffer({ startByte: row.startByte, what: field === "key" ? "key" : "value" });
+      return;
     }
     setEditing({ rowId: row.id, field, initial });
   };
@@ -453,6 +461,24 @@ export function StructureView({
   return <div className="structure-stage">
     {menu ? <ContextMenu x={menu.x} y={menu.y} label="Row" items={rowMenu(menu.row)}
       onClose={() => { setMenu(null); gridRef.current?.focus({ preventScroll: true }); }} /> : null}
+    {rawOffer ? <div className="decision-backdrop">
+      <section className="decision-dialog" role="dialog" aria-modal="true" aria-labelledby={`${idPrefix}-raw-offer`}
+        onKeyDown={(event) => {
+          keepFocusInDialog(event);
+          if (event.key === "Escape") { setRawOffer(null); gridRef.current?.focus({ preventScroll: true }); }
+        }}>
+        <h2 id={`${idPrefix}-raw-offer`}>This {rawOffer.what} can't be edited in Tree</h2>
+        <p>It holds a carriage return (written <code>&amp;#13;</code> in the file) that a text box would turn into a line break. Edit it in Raw so it stays exactly as it is.</p>
+        <div className="decision-actions">
+          <button type="button" onClick={() => { setRawOffer(null); gridRef.current?.focus({ preventScroll: true }); }}>Cancel</button>
+          <button autoFocus className="primary" type="button" onClick={() => {
+            const { startByte } = rawOffer;
+            setRawOffer(null);
+            onShowInRaw(startByte);
+          }}>Show in Raw</button>
+        </div>
+      </section>
+    </div> : null}
     {confirm ? <div className="decision-backdrop">
       <section className="decision-dialog" role="dialog" aria-modal="true" aria-labelledby={`${idPrefix}-confirm`}
         onKeyDown={(event) => {
