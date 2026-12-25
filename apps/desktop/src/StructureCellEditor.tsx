@@ -104,7 +104,8 @@ export function StructureCellEditor({ row, field, initial, fields, onCommit, onC
   const refused = useRef<string | null>(null);
   const hintId = useId();
   const problemId = useId();
-  const multiline = field === "key" || (field === "value" && row.kind === "string");
+  // Text that may hold line breaks: a plist string or key, an XML attribute value or element text.
+  const multiline = field === "key" || (field === "value" && (row.kind === "string" || row.kind === "attribute" || row.kind === "element"));
   const isData = row.kind === "data" && field === "value";
 
   useEffect(() => {

@@ -15,7 +15,9 @@ vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn().mock
 type Value =
   | { kind: "dictionary"; entries: [string, Value][] }
   | { kind: "array"; items: Value[] }
-  | { kind: "string" | "integer" | "boolean"; value: string };
+  | { kind: "string" | "integer" | "boolean"; value: string }
+  /** An XML row as the core sends it, with its children (attributes first). */
+  | { kind: "node"; row: Pick<StructureRow, "kind"> & Partial<Pick<StructureRow, "key" | "value" | "readOnly" | "preserve">>; children: Value[] };
 
 interface FakeNode { row: StructureRow; parent: number | null; children: number[] }
 
@@ -26,7 +28,7 @@ interface FakeStep { before: Value; after: Value; forward: PathMap; inverse: Pat
 
 const clone = (value: Value): Value => structuredClone(value);
 const childrenOf = (value: Value): Value[] => value.kind === "dictionary" ? value.entries.map(([, child]) => child)
-  : value.kind === "array" ? value.items : [];
+  : value.kind === "array" ? value.items : value.kind === "node" ? value.children : [];
 
 /** A row move inside the container at `parent` (child indexes): what the core's remap does. */
 function remap(parent: number[], change: { insert: number } | { remove: number } | { swap: [number, number] }): PathMap {
@@ -80,12 +82,16 @@ class FakeCore {
       const { value: current, key, parent, depth, index } = stack.pop()!;
       const id = this.nodes.length;
       const childValues: [string | undefined, Value][] = current.kind === "dictionary" ? current.entries
-        : current.kind === "array" ? current.items.map((item) => [undefined, item]) : [];
+        : current.kind === "array" ? current.items.map((item) => [undefined, item])
+        : current.kind === "node" ? current.children.map((child) => [child.kind === "node" ? child.row.key : undefined, child]) : [];
       const start = byte;
       byte += 10;
       this.nodes.push({
         parent, children: [],
-        row: {
+        row: current.kind === "node" ? {
+          id, depth, index, childCount: childValues.length, ...current.row,
+          startByte: String(start), endByte: String(start + 5),
+        } : {
           id, kind: current.kind, depth, index, childCount: childValues.length, key,
           // As the core does: a row holds at most 200 characters of its value.
           value: "value" in current ? current.value.slice(0, 200) : undefined,
@@ -166,6 +172,7 @@ class FakeCore {
     let select = path;
     switch (edit.action) {
       case "setValue":
+        if (target.kind === "node") { target.row.value = edit.value; break; }
         if (target.kind === "integer" && !/^-?\d+$/.test(edit.value)) {
           throw new Error(`<integer> must hold a whole number, not "${edit.value}"`);
         }
@@ -1245,4 +1252,97 @@ test("scrolling by hand while the tree is read again is kept", async () => {
   act(() => { grid.scrollTop = 200 * 24; fireEvent.scroll(grid); });
   await new Promise((resolve) => setTimeout(resolve, 120));
   expect(grid.scrollTop).toBe(200 * 24);
+});
+
+/** An XML catalog as the core shows it: values, CDATA, mixed content, an entity, a comment. */
+const CATALOG: Value = { kind: "node", row: { kind: "element", key: "catalog" }, children: [
+  { kind: "node", row: { kind: "attribute", key: "version", value: "1.0" }, children: [] },
+  { kind: "node", row: { kind: "comment", value: " a comment " }, children: [] },
+  { kind: "node", row: { kind: "element", key: "title", value: "Tom & Jerry" }, children: [] },
+  { kind: "node", row: { kind: "element", key: "raw" }, children: [{ kind: "node", row: { kind: "cData", value: "a < b" }, children: [] }] },
+  { kind: "node", row: { kind: "element", key: "p", readOnly: true }, children: [
+    { kind: "node", row: { kind: "text", value: "Mixed", readOnly: true }, children: [] },
+    { kind: "node", row: { kind: "element", key: "b", value: "bold" }, children: [] },
+  ] },
+  { kind: "node", row: { kind: "element", key: "made", value: "&brand; Editor", readOnly: true }, children: [] },
+  { kind: "node", row: { kind: "element", key: "none" }, children: [] },
+  { kind: "node", row: { kind: "element", key: "cr", value: "a\rb" }, children: [] },
+] };
+
+/** Opens the catalog in Tree, expanded, and selects the row labelled `name`. */
+async function openCatalog(name: string, props: Partial<Parameters<typeof StructureView>[0]> = {}) {
+  core.kind = "xml";
+  core.load(CATALOG, 0);
+  const handlers = renderPanes(1, props);
+  await waitFor(() => expect(paneRow(0, "catalog")).toBeDefined());
+  fireEvent.mouseDown(paneRow(0, "catalog")!, { button: 0 });
+  pressIn(0, "ArrowRight");
+  await waitFor(() => expect(paneRow(0, name)).toBeDefined());
+  fireEvent.mouseDown(paneRow(0, name)!, { button: 0 });
+  return handlers;
+}
+
+test("in XML, Enter edits an attribute value or an element's text, as one setValue, and keeps line breaks", async () => {
+  await openCatalog("@version");
+  pressIn(0, "Enter");
+  let input = await screen.findByRole("textbox", { name: "Value" });
+  expect(input).toHaveValue("1.0");
+  expect(input).toHaveAccessibleDescription(/Shift\+Enter.*new line/);
+  fireEvent.change(input, { target: { value: "2.0\nbeta" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(core.edits).toEqual([{ action: "setValue", row: core.rowAt([0]).id, value: "2.0\nbeta" }]));
+  await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+
+  fireEvent.mouseDown(paneRow(0, "title")!, { button: 0 });
+  fireEvent.doubleClick(paneRow(0, "title")!.querySelector('[data-field="value"]')!);
+  input = await screen.findByRole("textbox", { name: "Value" });
+  expect(input).toHaveValue("Tom & Jerry");
+  fireEvent.change(input, { target: { value: "Tom & Spike" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(core.edits.at(-1)).toEqual({ action: "setValue", row: core.rowAt([2]).id, value: "Tom & Spike" }));
+});
+
+test("in XML, keys, types and the plist edits are not offered", async () => {
+  await openCatalog("title");
+  for (const [key, init] of [["F2", {}], ["ArrowUp", { altKey: true }], ["d", { metaKey: true }], ["Enter", { metaKey: true }], ["Delete", {}]] as const) {
+    pressIn(0, key, init);
+  }
+  expect(screen.queryByRole("textbox", { name: "Key" })).toBeNull();
+  fireEvent.contextMenu(paneRow(0, "title")!, { clientX: 10, clientY: 10 });
+  const menu = await screen.findByRole("menu", { name: "Row" });
+  const items = within(menu).getAllByRole("menuitem").map((item) => item.textContent ?? "");
+  expect(items.some((item) => item.startsWith("Edit Value"))).toBe(true);
+  for (const absent of ["Edit Key", "Change Type", "Add Item", "Duplicate", "Move Up", "Delete"]) {
+    expect(items.some((item) => item.startsWith(absent)), absent).toBe(false);
+  }
+  fireEvent.keyDown(menu, { key: "Escape" });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(core.edits).toEqual([]);
+});
+
+test("in XML, CDATA, mixed content, an entity, a comment and <name/> offer Show in Raw instead of an editor", async () => {
+  const onShowInRaw = vi.fn();
+  await openCatalog("raw", { onShowInRaw });
+  const offer = async (name: string, why: RegExp) => {
+    fireEvent.mouseDown(paneRow(0, name)!, { button: 0 });
+    pressIn(0, "Enter");
+    const dialog = await screen.findByRole("dialog", { name: /can't be edited in Tree/ });
+    expect(dialog, name).toHaveTextContent(why);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    return dialog;
+  };
+  // CDATA sits inside "raw": expand it first.
+  fireEvent.mouseDown(paneRow(0, "raw")!, { button: 0 });
+  pressIn(0, "ArrowRight");
+  await waitFor(() => expect(paneRow(0, "CDATA")).toBeDefined());
+  const dialog = await offer("CDATA", /CDATA/);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Show in Raw" }));
+  expect(onShowInRaw).toHaveBeenCalledWith(core.rowAt([3, 0]).startByte);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  for (const [name, why] of [["p", /mixes text and elements/], ["made", /entity/], ["comment", /Comment/], ["none", /no text/], ["cr", /carriage return/]] as const) {
+    const shown = await offer(name, why);
+    fireEvent.click(within(shown).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  }
+  expect(core.edits).toEqual([]);
 });

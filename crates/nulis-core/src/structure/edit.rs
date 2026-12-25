@@ -14,7 +14,9 @@
 //! - a comment after a blank line is a section comment and stays in place;
 //! - a comment before a closing tag stays with its dictionary or array.
 
-use super::{decode_entities, plain_text, Node, RowKind, StructureIndex, NONE};
+use super::{decode_entities, plain_text, Node, RowKind, StructureIndex, StructureKind, NONE};
+
+mod xml;
 use crate::plist_tools::scalar_problem;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -312,11 +314,14 @@ pub(crate) enum Planned {
     Confirm(String),
 }
 
-/// Plans `edit` against a property list's index.
+/// Plans `edit` against a property list's or an XML document's index.
 ///
 /// # Errors
 /// Returns the reason, for the user, when the edit is refused.
 pub(crate) fn plan(index: &StructureIndex, edit: &StructureEdit) -> Result<Planned, String> {
+    if index.kind == StructureKind::Xml {
+        return xml::plan(index, edit).map(Planned::Edit);
+    }
     let planner = Planner {
         index,
         text: &index.text,

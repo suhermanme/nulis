@@ -401,4 +401,4 @@ NULIS_MEASURE_WRITE=<folder> target/release/build/nulis-core/*/out/structure_mea
 
 ## Next
 
-Stop here for your review and manual check. M58 (XML editing) waits for your approval. `feat/plist-editing-m57` is pushed for review, with no pull request. Nothing is merged, and the version is unchanged.
+M57 is accepted (see "Manual check"). It is in pull request #41 against `main`, with CI green on all 14 checks; the owner merges it. M58 (XML editing) continues on `feat/xml-editing-m58`; see `M58_HANDOVER.md`.

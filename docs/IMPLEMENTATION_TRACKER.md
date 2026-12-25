@@ -1,10 +1,10 @@
-# Implementation tracker (M19–M57)
+# Implementation tracker (M19–M58)
 
 Authoritative progress and handover record for `IMPROVEMENT_PLAN.md` (M19–M30), `IMPROVEMENT_PLAN_2.md` (M31–M35), `IMPROVEMENT_PLAN_3.md` (M36–M40), `IMPROVEMENT_PLAN_4.md` (M41–M48), `THEME_IMPLEMENTATION_PLAN.md` (M49), `IMPROVEMENT_PLAN_6.md` (M50–M55), and `IMPROVEMENT_PLAN_7.md` (M56–M59). Keep it in step with the repository; never mark work complete without the verification listed.
 
 ## Current state
 
-- **Plan 7 (M56–M59, Tree and Raw modes for plist and XML):** approved with changes on 2026-12-25 (ADR-0027). M56, the read-only Tree, was accepted by the owner after a manual check on 2026-12-25; branch `feat/structure-tree-m56` is in pull request #40 (CI green). M57, editing property lists in Tree, was accepted by the owner after a manual check on 2026-12-25; branch `feat/plist-editing-m57` is pushed and waits for pull request #40 to be merged before its own pull request. The version is unchanged. IPC protocol **51**. Details: the Plan 7 section below, `handover/M56_HANDOVER.md` and `handover/M57_HANDOVER.md`.
+- **Plan 7 (M56–M59, Tree and Raw modes for plist and XML):** approved with changes on 2026-12-25 (ADR-0027). M56, the read-only Tree, was accepted by the owner after a manual check on 2026-12-25; branch `feat/structure-tree-m56` is in pull request #40 (CI green). M57, editing property lists in Tree, was accepted by the owner after a manual check on 2026-12-25; it is in pull request #41 (CI green). M58, editing XML attribute values and simple text in Tree, is complete on branch `feat/xml-editing-m58` (no pull request) and waits for the owner's manual check. The version is unchanged. IPC protocol **51**. Details: the Plan 7 section below, `handover/M56_HANDOVER.md` and `handover/M57_HANDOVER.md`.
 - **Current milestone:** M49 custom themes is complete and **released in Nulis 0.5.1** (2026-10-26, tag `v0.5.1`; the work merged to `main` on 2026-10-25 at `bcf62f4`, `feat/theme-customization` deleted): catalog write path, `theme.save`, Appearance panel, preview scoping, spec and handover, plus the two follow-ups below — readability reporting, and the removal of the **Apply theme colors** switch (IPC protocol **48**, from 47). The full boundary run over the follow-ups is CI's on this release, recorded in the Plan 5 section. Open: the manual checks in `archive/handover/M49_HANDOVER.md` (the owner's macOS check of the readability notice passed on 2026-10-25), Windows and Linux, and `brew audit --cask --online` on the bumped cask (the cask itself is at 0.5.1 with the published `.dmg` hash, `brew style` clean; the audit needs the local tap trusted, which is the owner's call on their machine). M48 complete (2026-10-24); Nulis 0.5.0. Plan 4 is complete on `main`. **To resume plan 4, read the "Plan 4" section below.** Plan 3 is complete and released in Nulis 0.4.0 (2026-10-23).
 - **Plan 6 (M50–M55, repository health):** approved 2026-10-26. M50–M52 complete, merged fast-forward to `main` on 2026-10-26 (CI run 40337132995 green on `8297b51`, all 12 jobs); not yet released (planned as 0.5.3). IPC protocol **49**. M53 complete, merged fast-forward to `main` on 2026-10-26 (CI run 40347009648 green on `bc82ceb`, all 12 jobs): `editor.rs` 8,504 → 2,406 lines and `lib.rs` 6,298 → 1,560, code moves only, public API identical. M54 complete, merged fast-forward to `main` on 2026-10-26 (CI run 40351693489 green on `2b8cbcb`, all 12 jobs after GitHub's macOS runner shortage cancelled one and it was re-run): `App.tsx` 3,025 → 2,589 and `EditorViewport.tsx` 2,978 → 2,790 lines, 262 tests unchanged; the owner's smoke run passed (Export to PDF keeps writing the Markdown source, by the owner's choice). M55 complete, merged to `main` through pull request #11 on 2026-10-26 (fast-forward to `38e47bf`; all 14 checks green, including the new Signed-off commits and Documentation links jobs): docs archive, a 2 KB `WORK_STATE.md`, README 34.8 → 24.4 KB with `docs/INSTALL.md`, `CONTRIBUTING.md`, issue forms and a sign-off check; the owner's four decisions (vulnerability reporting on, README kept at 24 KB, merge by pull request, link check in CI) are recorded in `handover/M55_HANDOVER.md`. Released in Nulis 0.5.3 (2026-10-27, tag `v0.5.3` on `aebc3ba`; CI run 40360634929, release run 40365326411; notes: `release-notes/v0.5.3.md`; the cask pins the published `.dmg`). Details: the Plan 6 section below.
 - **Unplanned fix (2026-10-27):** secondary windows (Settings, Find and Replace, Help, Lines Containing, Print Preview) opened about 1.5 s late on every system: the page's ready signal waited for an animation frame, which a hidden web view never runs. Fixed in `667dea1` with a regression test (CI run 40419841547 green); checked by the owner on macOS, Windows and Linux. Released in Nulis 0.5.4 (tag `v0.5.4`; notes: `release-notes/v0.5.4.md`).
@@ -55,7 +55,8 @@ Plan: `IMPROVEMENT_PLAN_7.md`; decision: ADR-0027 in `DECISIONS.md`. The owner a
 | Milestone | State |
 | --- | --- |
 | M56 Read-only tree for plist and XML | Accepted, 2026-12-25, branch `feat/structure-tree-m56` (pull request #40, CI green) |
-| M57 Plist editing | Accepted by the owner after a manual check, 2026-12-25, branch `feat/plist-editing-m57` |
+| M57 Plist editing | Accepted by the owner after a manual check, 2026-12-25, branch `feat/plist-editing-m57`, pull request #41 |
+| M58 XML editing | Complete, 2026-12-25, branch `feat/xml-editing-m58`; waiting for the owner's manual check |
 | M58 XML editing | Planned |
 | M59 Binary plist, read-only Tree | Planned |
 
@@ -126,6 +127,21 @@ Details: `handover/M56_HANDOVER.md`.
 
 Details: `handover/M57_HANDOVER.md`.
 
+
+### M58 — XML editing
+
+**Scope (as delivered):**
+- `structure.edit` for XML: `setValue` of an attribute's value, or of the text of an element that holds only text; every other edit refused. Planner in `structure/edit/xml.rs`.
+- Only the changed characters are rewritten (`read_units` reads values as XML does and keeps each character's raw span): attributes keep their quote character and escape only `&`, `<` and that quote, plus new tabs and line breaks as `&#9;`/`&#10;`; raw ones and references the user did not touch stay. Text keeps the spaces and line breaks around it; `xml:space="preserve"` respected; `>` escaped only after `]]`.
+- CDATA, mixed content, custom entities, comments, instructions, the DOCTYPE and `<name/>` stay read-only; the interface explains why and offers Show in Raw.
+- Row display: XML text trimmed of XML white space only; attribute values shown as parsers read them.
+
+**Result (2026-12-25, macOS):**
+- fmt, clippy (`-D warnings`): clean. `cargo test --workspace --locked`: 541 passed, 0 failed, 4 ignored. Lint and typecheck clean. Vitest: desktop 32 files, 358 tests; SDK 2. Frontend build green. Links: 0 broken.
+- Tests: exact bytes, one undo and one redo for attributes and text in both quote characters, with and without `xml:space="preserve"`, CRLF; refusals change nothing; 2 × 300 fixed-seed random edits change only the row's bytes, stay well-formed, read back as typed and undo to the original bytes (30 more seeds tried; two deliberate planner bugs caught).
+- Measurement, release build: one XML edit on the 7.94 MiB sample, to the updated row read again, 40–41 ms; peak footprint 195.6–197.4 MB.
+- Build for the manual check: `~/Desktop/Nulis.app` (0.6.0).
+- Open: the owner's manual check; XML in single-byte encodings; Windows and Linux; screen readers.
 ## Plan 6 (M50–M55) — repository health
 
 Plan: `IMPROVEMENT_PLAN_6.md`, from the 2026-10-26 repository review. Owner's answers are in its §5: delete `tmp/`, Node 24, keep the MSRV, remote Markdown images default to `ask`, DCO sign-off.
