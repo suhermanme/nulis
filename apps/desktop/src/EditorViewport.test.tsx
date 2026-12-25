@@ -1669,9 +1669,20 @@ test("Tab indents a multi-line selection, Shift Tab outdents, and Ctrl or Cmd sl
 
 test("Tab asks the core for one level of indentation when nothing spans lines", async () => {
   respondLikeCore();
+  vi.mocked(getViewport).mockResolvedValue({
+    documentId: "document-1", revision: "0", documentByteLen: "7", encoding: "utf8",
+    lines: [
+      { line: "1", startByte: "0", endByte: "4", text: "one", sourceByteWidths: [1, 1, 1], continuation: false, truncated: false },
+      { line: "2", startByte: "4", endByte: "7", text: "two", sourceByteWidths: [1, 1, 1], continuation: false, truncated: false },
+    ],
+    selections: [{ anchorByte: "1", activeByte: "1" }], bookmarks: [],
+  });
   render(<EditorViewport document={{ documentId: "document-1", name: "Untitled", byteLen: "7", revision: "0", encoding: "utf8" }}
     onDocumentChange={() => undefined} onStatus={() => undefined} />);
   const editor = await screen.findByRole("textbox", { name: "Untitled editor" });
+  // An edit key before the first view is known has no revision to send and is
+  // dropped; under load the textbox can appear before that view arrives.
+  await screen.findByText("one");
   fireEvent.keyDown(editor, { key: "Tab" });
   await waitFor(() => expect(executeCommand).toHaveBeenCalledWith(expect.objectContaining({
     id: "editor.tab", arguments: { expectedRevision: "0" },
