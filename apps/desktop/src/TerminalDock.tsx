@@ -21,7 +21,7 @@ export interface TerminalDockState {
   /** Bumped to hand the keyboard to the shell. */
   focusSignal: number;
   /** The editor column the panel and its divider sit in. */
-  editorAreaRef: RefObject<HTMLElement>;
+  editorAreaRef: RefObject<HTMLElement | null>;
   editorAreaHeight: number;
   /** Shows the panel, starting the shell the first time, or hides it with the shell kept. */
   toggle(): void;
