@@ -350,6 +350,10 @@ With the fix the selected row moved up exactly one row (24 px) on screen in ever
 
 - **Encoding and View As start a new revision** (from the M56 fix). A Raw edit sent at the old revision right after either is refused as stale, like any edit that crossed another change.
 
+## Manual check (owner, 2026-12-25)
+
+The owner tested the review build (`~/Desktop/Nulis.app`, commit `c6b66c8`) by hand on macOS, including the fix for the jump to the first row after an edit, and reported that it works. **M57 is accepted.**
+
 ## Not tested
 
 - The app by hand. Your manual check is the acceptance.
