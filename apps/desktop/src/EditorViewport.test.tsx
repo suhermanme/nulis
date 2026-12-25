@@ -2173,14 +2173,16 @@ test("pressing selected text shows a grab pointer until the drag ends", async ()
   await waitFor(() => expect(root.dataset.textDrag).toBeUndefined());
 });
 
-test("pressing outside the selection keeps the text pointer", async () => {
+test("pressing outside the selection shows the text pointer until release", async () => {
   vi.mocked(getViewport).mockResolvedValueOnce(selectedFirstWordViewport());
   const { lines } = await renderPointerEditor();
 
   fireEvent.pointerDown(lines[1], { button: 0, pointerId: 4, clientX: 72, clientY: 32 });
 
-  expect(document.documentElement.dataset.textDrag).toBeUndefined();
+  // Selecting, not moving text: an I-beam everywhere while the button is down.
+  await waitFor(() => expect(document.documentElement.dataset.textDrag).toBe("select"));
   fireEvent.pointerUp(window, { pointerId: 4 });
+  await waitFor(() => expect(document.documentElement.dataset.textDrag).toBeUndefined());
 });
 
 test("a bookmark at the start of a line marks that line only, and one at the end of the last line marks it", async () => {

@@ -81,6 +81,7 @@ button { color: inherit; font: inherit; }
 .workbench.sidebar-hidden .sidebar { visibility: hidden; }
 .workbench.resizing, .workbench.resizing * { cursor: col-resize !important; user-select: none !important; }
 /* Pressing or dragging selected text in the editor. */
+:root[data-text-drag="select"], :root[data-text-drag="select"] * { cursor: text !important; }
 :root[data-text-drag="move"], :root[data-text-drag="move"] * { cursor: grabbing !important; }
 :root[data-text-drag="copy"], :root[data-text-drag="copy"] * { cursor: copy !important; }
 :root[data-text-drag="invalid"], :root[data-text-drag="invalid"] * { cursor: no-drop !important; }
@@ -539,7 +540,13 @@ kbd { padding: 2px 6px; border: 1px solid #373e48; border-radius: 4px; color: #b
 .editor-surface.word-wrap .virtual-lines { min-width: 0; }
 .editor-surface.word-wrap .editor-line { min-height: 22px; white-space: pre-wrap; }
 .editor-surface.word-wrap .editor-line code { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.selection { color: var(--editor-fg); background: var(--editor-selection); }
+/* The selection fills each row's full height, so selected rows join with no
+   gap: padding on an inline box paints its background without moving text.
+   Half the leading above and below the 1em glyph box. */
+.selection {
+  color: var(--editor-fg); background: var(--editor-selection);
+  padding-block: calc((var(--editor-line-height) - 1) * .5em);
+}
 .syntax-comment { color: var(--syntax-comment); font-style: italic; }
 .syntax-keyword { color: var(--syntax-keyword); }
 .syntax-string { color: var(--syntax-string); }
@@ -551,7 +558,9 @@ kbd { padding: 2px 6px; border: 1px solid #373e48; border-radius: 4px; color: #b
 .syntax-invalid { color: var(--syntax-invalid); text-decoration: underline wavy; }
 .bracket-match { border-bottom: 1px solid var(--accent-strong); background: #e8897426; }
 .fold-placeholder { color: var(--muted); font-style: italic; }
-.selection.line-ending { display: inline-block; width: .65ch; height: 17px; vertical-align: -4px; }
+.selection.line-ending {
+  display: inline-block; width: .65ch; height: calc(var(--editor-line-height) * 1em); padding-block: 0; vertical-align: top;
+}
 /* Carets are empty inline markers that draw their bar out of flow. An
    inline-block would give wrapped text a break point at the caret, so the
    word under it would jump to the next row. */
