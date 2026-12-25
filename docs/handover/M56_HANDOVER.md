@@ -1,6 +1,6 @@
 # M56 handover — read-only Tree for property lists and XML
 
-First milestone of `docs/IMPROVEMENT_PLAN_7.md` (ADR-0027). Branch `feat/structure-tree-m56`, from `main` at `c35b48c`. Three commits: the plan and ADR (`bd165d2`); the `tokenize_xml` fix on its own (`fix(core): check XML text and comments without rescanning the document`); then M56, which includes the fixes from the owner's review (see "Review fixes" below). Nothing is pushed, there is no pull request, and the version is unchanged (0.6.0).
+First milestone of `docs/IMPROVEMENT_PLAN_7.md` (ADR-0027). Branch `feat/structure-tree-m56`, from `main` at `c35b48c`. Three commits: the plan and ADR (`bd165d2`); the `tokenize_xml` fix on its own (`fix(core): check XML text and comments without rescanning the document`); then M56, which includes the fixes from the owner's review (see "Review fixes" below). The version is unchanged (0.6.0). After acceptance the branch was pushed for a pull request against `main`.
 
 M56 changes no document bytes. Opening Tree, browsing, filtering, copying and switching modes leave the revision and the dirty state as they were. The core test `reading_the_tree_never_changes_the_document` checks this, and a Vitest test checks that browsing sends only `structure.*` requests. The only write the interface makes is `editor.setSelections`, when leaving Tree for Raw: it moves the caret and changes neither the revision nor the dirty state.
 
@@ -134,9 +134,12 @@ How to read these numbers:
 9. **Text commands are off in Tree** (review, point 2) rather than switching to Raw as the approved plan said; plan §4.7 is corrected.
 10. **A new Tauri command, `set_disabled_commands`,** so the native menus can show those commands disabled.
 
+## Manual check (owner, 2026-12-25)
+
+The owner tested the review build (`~/Desktop/Nulis.app`, commit `8f4d6e2`) by hand on macOS, including the large, over-limit, deep, broken and edge-case samples, and reported that it works as expected. **M56 is accepted.**
+
 ## Not tested
 
-- **The app by hand.** It is built and on the Desktop, but I did not run it; none of the steps below has been done.
 - The native menu items actually greying out. `set_disabled_commands` passes clippy and the interface is tested to send the right list, but no test runs the real menu.
 - Virtualization in a real web view with a million rows: jsdom has no layout. One test scrolls past the first page of 1,200 rows and checks that the second page loads.
 - Screen readers. The `treegrid` attributes are asserted, but no reader was run.
