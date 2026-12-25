@@ -219,7 +219,7 @@ THIRD_PARTY_LICENSES.md  Licenses of dependencies
 
 | Tool | Version |
 | --- | --- |
-| [Rust](https://rustup.rs) | 1.90 or later, with `rustfmt` and `clippy` |
+| [Rust](https://rustup.rs) | 1.91 or later, with `rustfmt` and `clippy` |
 | [Node.js](https://nodejs.org) | 24 or later (`.nvmrc` names the version CI uses) |
 | npm | 11 or later |
 
