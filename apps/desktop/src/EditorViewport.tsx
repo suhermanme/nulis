@@ -333,8 +333,9 @@ export function EditorViewport({
   const [currentFindMatch, setCurrentFindMatch] = useState<Selection | null>(null);
   const [currentCursor, setCurrentCursor] = useState<ViewportCursor>(FIRST_CURSOR);
   const [dropTargetByte, setDropTargetByte] = useState<string | null>(null);
-  // The pointer while selected text is pressed or dragged: move, copy, or no drop here.
-  const [textDragCursor, setTextDragCursor] = useState<"move" | "copy" | "invalid" | null>(null);
+  // The pointer while the button is down: an I-beam while selecting, and move,
+  // copy, or no drop here while selected text is pressed or dragged.
+  const [textDragCursor, setTextDragCursor] = useState<"select" | "move" | "copy" | "invalid" | null>(null);
   useEffect(() => {
     if (!textDragCursor) return;
     // On the root, so the pointer keeps its shape outside the editor too.
@@ -2821,6 +2822,7 @@ export function EditorViewport({
                       targetIndex,
                       rectangularSelection,
                     };
+                    setTextDragCursor("select");
                     setSnapshot((current) => current
                       ? { ...current, selections, rectangularSelection }
                       : current);
