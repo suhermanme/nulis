@@ -56,6 +56,7 @@ import { useQuickOpen } from "./useQuickOpen";
 import { CommandPalette, useCommandPalette } from "./CommandPalette";
 import { EXPLORER_ENTRY_LIMIT, useWorkspaceFolder } from "./useWorkspaceFolder";
 import { useExternalChanges } from "./useExternalChanges";
+import { reopenSessionDocuments, restoredLayout, sessionToSave } from "./session";
 import { LargeExportDialog, usePdfExport } from "./usePdfExport";
 import { errorMessage } from "./errors";
 import { WorkTabs } from "./EditorLayout";
@@ -82,7 +83,6 @@ import {
   type WorkTab,
   activeDocumentId as tabActiveDocument,
   closePane,
-  documentReference,
   documentTab,
   extractPane,
   groupTabs,
@@ -98,8 +98,6 @@ import {
   setRatio,
   splitPane,
   tabDocuments,
-  tabsFromSession,
-  tabsToSession,
   ungroupTab,
   viewCount,
 } from "./layout";
@@ -309,51 +307,13 @@ export function App() {
           }
         }
 
-        // Each reference restores independently; only missing leaves are removed.
-        const reopened: DocumentSummary[] = [];
-        const resolved = new Map<string, string>();
-        const references = [...new Set(restored.documents)];
-        for (const reference of references) {
-          if (reference.startsWith("recovery:")) {
-            // An untitled tab keeps its place until its checkpoint is restored or discarded.
-            resolved.set(reference, `${PENDING_PREFIX}${reference.slice("recovery:".length)}`);
-            continue;
-          }
-          if (!reference.startsWith("path:")) continue;
-          try {
-            let opened = await executeCommand<DocumentSummary>({
-              id: "file.open", context: { windowId: "main" }, arguments: { path: reference.slice("path:".length) },
-            });
-            const chosenLanguage = restored.languages?.[reference];
-            if (chosenLanguage && chosenLanguage !== opened.languageId) {
-              // A language that is no longer available leaves detection in place.
-              const updated = await executeCommand<DocumentSummary>({
-                id: "language.set", context: { windowId: "main", documentId: opened.documentId },
-                arguments: { languageId: chosenLanguage },
-              }).catch(() => null);
-              if (updated) opened = updated;
-            }
-            if (!reopened.some((document) => document.documentId === opened.documentId)) reopened.push(opened);
-            resolved.set(reference, opened.documentId);
-          } catch {
-            // One unavailable file does not prevent the remaining session from restoring.
-          }
-        }
+        const { reopened, resolved, pathCount } = await reopenSessionDocuments(restored);
         if (!mounted) return;
-        let restoredTabs = tabsFromSession(restored, (reference) => resolved.get(reference) ?? null);
-        for (const document of reopened) {
-          if (viewCount(restoredTabs, document.documentId) > 0) continue;
-          restoredTabs = [...restoredTabs,
-            documentTab(nextTabId(restoredTabs), nextPaneId(restoredTabs), document.documentId)];
-        }
+        const layout = restoredLayout(restored, reopened, resolved);
         setDocuments(reopened);
-        setTabs(restoredTabs);
-        setActiveTabId(restoredTabs.find((tab) => tab.id === restored.activeLayout)?.id ?? restoredTabs[0]?.id ?? null);
-        setViewModes(Object.fromEntries(reopened.map((document) => [
-          document.documentId,
-          restored.viewModes[documentReference(document) ?? ""] ?? "text",
-        ])));
-        const pathCount = references.filter((reference) => reference.startsWith("path:")).length;
+        setTabs(layout.tabs);
+        setActiveTabId(layout.activeTabId);
+        setViewModes(layout.viewModes);
         setSessionReady(true);
         if (pathCount > reopened.length) {
           setStatus(`Restored ${reopened.length} files; ${pathCount - reopened.length} unavailable`);
@@ -387,30 +347,10 @@ export function App() {
   useEffect(() => {
     if (!sessionReady) return;
     const timeout = window.setTimeout(() => {
-      const stored = tabsToSession(tabs, documents);
-      const session: WorkbenchSession = {
-        schemaVersion: 2,
-        workspaceRoot: workspace?.root ?? null,
-        documents: stored.documents,
-        layouts: stored.layouts,
-        activeLayout: stored.layouts.some((tab) => tab.id === activeTabId)
-          ? activeTabId : stored.layouts[0]?.id ?? null,
-        sidebarVisible,
-        sidebarWidth,
-        activePanel,
-        viewModes: Object.fromEntries(documents.flatMap((document) => {
-          const reference = documentReference(document);
-          return reference && stored.documents.includes(reference)
-            ? [[reference, viewModes[document.documentId] ?? "text"]] : [];
-        })),
-      };
-      // Languages chosen with View As come back on the next start.
-      const languages = Object.fromEntries(documents.flatMap((document) => {
-        const reference = documentReference(document);
-        return reference && document.languageOverride && document.languageId && stored.documents.includes(reference)
-          ? [[reference, document.languageId]] : [];
-      }));
-      if (Object.keys(languages).length > 0) session.languages = languages;
+      const session = sessionToSave({
+        tabs, documents, activeTabId, workspaceRoot: workspace?.root ?? null,
+        sidebarVisible, sidebarWidth, activePanel, viewModes,
+      });
       void executeCommand({
         id: "session.save", context: { windowId: "main" }, arguments: session,
       }).catch((error: unknown) => setStatus(errorMessage(error, "Could not save session")));
