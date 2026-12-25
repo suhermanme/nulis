@@ -6,6 +6,7 @@ Second milestone of `docs/IMPROVEMENT_PLAN_7.md` (ADR-0027), approved by the own
 3. The stale-tree fix carried into Tree edits (see "Carried from the M56 stale-tree fix" below).
 4. The fixes from the owner's review of `d7d9360` (see "Review fixes" below).
 5. The small fixes from the owner's review of `8f08ebf` (see "Second review fixes" below).
+6. Tree no longer jumps to the first row after an edit (see "Tree jumps to the first row after an edit" below).
 
 The branch is pushed for review. The version is unchanged (0.6.0).
 
@@ -79,7 +80,7 @@ M57 is the first milestone that changes files. Every Tree edit is a splice of th
 - `cargo fmt --all --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings`: clean.
 - `cargo test --workspace --locked`: 534 passed, 0 failed, 3 ignored (the measurements). That is 29 more than M56 with its fix.
 - `npm run lint` and `npm run typecheck`: clean.
-- Vitest: desktop 32 files, 345 tests (314 on M56 with its fix); SDK 1 file, 2 tests.
+- Vitest: desktop 32 files, 355 tests (314 on M56 with its fix); SDK 1 file, 2 tests.
 - `npm run frontend:build --workspace @nulis/desktop`: green, with Vite's existing chunk-size warning.
 - `python3 .github/scripts/check-links.py`: 0 broken links.
 
@@ -276,6 +277,59 @@ The four fixes above were accepted. Five small problems followed. For each I wro
    - The fix: `duplicate` writes the new key with `escape_text`, so a line break in a key follows the document's line ending. `escape` had no callers left and is removed.
    - Test: core `a_duplicated_key_with_a_line_break_follows_the_document_line_ending` (CRLF file: the copy is `<key>two\r\nlines copy</key>`, only CRLF line endings, valid).
 
+## Tree jumps to the first row after an edit (owner's report on `107b367`, 2026-12-25)
+
+The document was always edited correctly; only the view was wrong. After Move Up (and Undo, Duplicate, Delete and the rest), Tree sometimes lost the selection and jumped to the first row, depending on timing.
+
+**Cause 1, the selection was lost.**
+- The problem: `loadPage` returned `null` when the same page was already being read. After an edit, the effect that loads expanded rows' first pages could ask first, and `revealAncestry` then gave up without selecting or scrolling.
+- The fix: a running request is kept, and a second caller gets the same promise.
+- Requests are kept per store (below). An older revision's request can neither answer for nor remove a newer one, and a request ends by removing only its own entry.
+- With only this change, every timing test kept the right selection, as you found.
+
+**Cause 2, the tree was emptied on every edit.**
+- `refresh` no longer clears anything first. It reads the new revision into a store of its own (pages, parents, rows by ID, requests being read), while the old rows stay on show. Then it switches once.
+- Before the switch it loads:
+  - the top page;
+  - the page holding each expanded row, so lines are counted right above and below the view;
+  - the selected row's ancestors;
+  - the row that was at the top of the view, and its ancestors;
+  - every page the view will show, plus one screen above and two below.
+- **The place on screen.** The view passes its top row and how far that row is scrolled past the top. After the switch, a layout effect puts that row at the same offset, so rows added or removed above the view move nothing on screen. It then scrolls only if the selected row would be out of sight, and only as far as needed. All of this happens before the browser paints the new rows.
+- **A scroll by hand during a refresh is kept.** If the view was scrolled while the refresh ran, the switch leaves it where it is. The "show the selected row" effect now acts once per request, instead of on every change of the row's line, so it does not pull the view back either.
+- **Old row IDs never meet the new revision.** Until the switch, `tree.revision()` is the revision of the rows on show, and every request that names a row (edit, Copy, details, expand) sends it.
+  - So a key pressed during a refresh acts on the visible row at its own revision. Because that revision is old by then, the core refuses it as stale and nothing changes. A held Alt+Up therefore moves once per refresh, and the repeats in between are refused, with the reason in the status bar.
+- **The newest wins.** Each refresh takes a number, and only the newest may switch. A newer one starts from the rows still on show, so the expanded rows and the selection carry over through the core's move history.
+- **The user's choice wins.**
+  - If you choose another row, or expand or collapse one, while a refresh runs, it reads again from that.
+  - If you choose another row while an edit is on its way, the edit's own choice of row is dropped, and your row is found again instead.
+- **Where it applies.** All of this applies to every refresh: edits from this view and from another pane, Raw edits, undo and redo, and reloads from disk (rows matched by path).
+
+Tests, all written first: the fake core can now delay each answer. Seven timings are tried: pages slow, pages fast, state slow, resolve slow, and three seeded random ones.
+- "Move Up in item 0 / 1500 / 2999 of 3,000 keeps the moved row selected, at every timing, and the tree never empties" (three tests). Each runs every timing. A `MutationObserver` checks that the tree never shows fewer than four rows.
+- "Undo, Redo, Duplicate, Delete, Add and a value edit keep the right row selected in two panes, at every timing".
+- "holding Alt+Up and pressing Undo quickly: the newest revision wins, with the row and expanded rows kept".
+- "rows added or removed above the view keep the top row at the same place on screen" (`scrollTop` arithmetic, which jsdom can check).
+- "a row selected or collapsed while the tree is read again stays so after the switch".
+- "a key pressed while the tree is read again acts on the row that was visible, or does nothing". This one already passed on `107b367`, because the old code emptied the tree, so the key found no row. It guards the new code, which keeps old rows on show.
+- "after a reload from disk, the place is kept where rows can be matched". This one also passed on the old code in jsdom, and is kept as a guard.
+- "scrolling by hand while the tree is read again is kept". I wrote this one after a first version of the fix and saw it fail there: the switch put the view back. It is fixed as described above.
+
+The first seven failed on `107b367` and pass now.
+
+**In a real browser.** I built a throwaway page with the real `StructureView`, `styles.css` and the fake core answering after 0–7 ms (seeded random). I ran it in headless Chrome at 800×600 under StrictMode: Move Up on the second entry of item 0, 1,500 and 2,999 of 3,000, ten runs each. The page sampled the DOM every 4 ms. The page was deleted afterwards and is not in the repository. The fix row is from the final code; an earlier run, before the scroll-by-hand change, gave the same numbers.
+
+| | Selection lost | Scroll moved | Tree empty | Never selected on opening |
+|---|---|---|---|---|
+| `107b367` | 6 of 17 | 7 of 17 (to the top) | 14 of 17 | 13 of 30 |
+| this fix | 0 of 30 | 0 of 30 | 0 of 30 | 0 of 30 |
+
+With the fix the selected row moved up exactly one row (24 px) on screen in every run, and the tree never showed fewer than 35 rows. On `107b367`, 13 of the 30 runs could not even start: Tree failed to select the row at the caret when it opened, also because of cause 1. The other 17 are counted above.
+
+**What is still not right or not tested.**
+- A refresh is a few round trips longer than before, because the view's pages are loaded before the switch rather than after. In return there are no blank frames.
+- Not checked in the Tauri webview (WebKit on macOS) or on Windows and Linux. The browser run was Chrome.
+
 ## Differences from the plan
 
 - **The remap stays in the core.**
@@ -304,6 +358,7 @@ The four fixes above were accepted. Five small problems followed. For each I wro
 - A screen reader reading the hint and the reason. The `aria-describedby` links are tested, but no screen reader has been used.
 - Windows and Linux by hand, and screen readers.
 - The time from Enter to the updated row in the app, including IPC and rendering. Only the core's share is measured.
+- The scroll position after an edit in the app's own webview (WebKit), with a mouse wheel or trackpad scroll during the refresh. It was checked in headless Chrome with a fake core only.
 
 ## Trying it by hand
 
@@ -337,7 +392,8 @@ NULIS_MEASURE_WRITE=<folder> target/release/build/nulis-core/*/out/structure_mea
 12. Type `twelve` into an Integer and press Enter: the cell stays open with the reason. Click another row: still open. Click back, press Escape: the old value. Type a key that already exists, then press Tab: the same.
 13. In Data, switch to Hex, type `48 6Z`, then switch back. It stays as typed, with a note.
 14. Start typing in a cell, then scroll far away and back: the text is still there. Start typing, then edit the same document in another pane: the cell closes, unsaved, and the status bar says so.
-15. Edit, then quit without saving. On the next start, recovery should offer the edited text.
+15. In the 7.94 MiB `big.plist` (or any long list), expand an item far down, select the second entry of its array, and hold Alt+Up for a moment, then press Cmd+Z a few times. The view should not jump or flash, the moved row should stay selected, and the row at the top of the view should stay where it is. Repeat near the first and the last item, and with a second pane open on the same file.
+16. Edit, then quit without saving. On the next start, recovery should offer the edited text.
 
 ## Next
 

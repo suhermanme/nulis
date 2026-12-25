@@ -64,6 +64,8 @@ class FakeCore {
   edits: StructureEdit[] = [];
   readOnly = false;
   copyLimit = 1_048_576;
+  /** Milliseconds before an answer, per request: a slow core, as IPC can be. */
+  delay: (request: ExecuteCommandRequest) => number = () => 0;
 
   load(value: Value, revision: number) {
     this.revision = revision;
@@ -342,7 +344,11 @@ beforeEach(() => {
   core = new FakeCore();
   core.load(SETTINGS, 0);
   caret = "0";
-  vi.mocked(executeCommand).mockReset().mockImplementation(async (request: ExecuteCommandRequest) => core.handle(request) as never);
+  vi.mocked(executeCommand).mockReset().mockImplementation(async (request: ExecuteCommandRequest) => {
+    const wait = core.delay(request);
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    return core.handle(request) as never;
+  });
   vi.mocked(getViewport).mockReset().mockImplementation(async () => ({ selections: [{ anchorByte: caret, activeByte: caret }] }) as never);
 });
 
@@ -992,4 +998,251 @@ test("a value holding a carriage return is not edited in the cell; Show in Raw i
   fireEvent.click(within(dialog).getByRole("button", { name: "Show in Raw" }));
   expect(onShowInRaw).toHaveBeenCalledWith(core.rowAt([0]).startByte);
   expect(core.edits).toEqual([]);
+});
+
+/** 3,000 arrays of three integers: "a-<item>", "b-<item>" and "c-<item>" in each. */
+const LONG_LIST: Value = { kind: "array", items: Array.from({ length: 3_000 }, (_, item) => ({
+  kind: "array" as const, items: ["a", "b", "c"].map((letter) => ({ kind: "string" as const, value: `${letter}-${item}` })),
+})) };
+
+/** A seeded generator, so a failing timing can be run again. */
+function seeded(seed: number) {
+  let state = seed;
+  return () => { state = (state * 1_103_515_245 + 12_345) % 2_147_483_648; return state / 2_147_483_648; };
+}
+
+/** Delays to try: children pages slower than the rest, faster, both, and random ones. */
+const TIMINGS: { name: string; delay: (request: ExecuteCommandRequest) => number }[] = [
+  { name: "pages slow", delay: (request) => request.id === "structure.children" ? 6 : 1 },
+  { name: "pages fast", delay: (request) => request.id === "structure.children" ? 0 : 5 },
+  { name: "state slow", delay: (request) => request.id === "structure.state" ? 8 : request.id === "structure.children" ? 3 : 0 },
+  { name: "resolve slow", delay: (request) => request.id === "structure.resolve" ? 9 : request.id === "structure.children" ? 4 : 1 },
+  ...[1, 2, 3].map((seed) => { const random = seeded(seed); return { name: `random ${seed}`, delay: () => Math.floor(random() * 8) }; }),
+];
+
+/** Counts the rows the tree shows after every change it makes to the page. */
+function watchRows(gridElement: HTMLElement) {
+  const counts: number[] = [];
+  const observer = new MutationObserver(() => counts.push(gridElement.querySelectorAll('[role="row"]').length));
+  observer.observe(gridElement, { childList: true, subtree: true });
+  return { counts, stop: () => observer.disconnect() };
+}
+
+/** The selected row's label and value, in a pane. */
+const paneSelection = (pane: number) => {
+  // jsdom sends no scroll event when the view scrolls itself; a browser does.
+  fireEvent.scroll(grids()[pane]!);
+  const selectedRow = within(grids()[pane]!).getAllByRole("row").find((item) => item.getAttribute("aria-selected") === "true");
+  return selectedRow ? `${selectedRow.querySelector(".structure-label")?.textContent} ${selectedRow.textContent?.match(/[abc]-\d+/)?.[0] ?? ""}` : null;
+};
+
+for (const item of [0, 1_500, 2_999]) {
+  test(`Move Up in item ${item} of 3,000 keeps the moved row selected, at every timing, and the tree never empties`, async () => {
+    for (const timing of TIMINGS) {
+      core.load(LONG_LIST, 0);
+      core.moves = [];
+      core.undoSteps = [];
+      core.delay = timing.delay;
+      caret = core.rowAt([item, 1]).startByte;
+      renderPanes();
+      await waitFor(() => expect(paneSelection(0)).toBe(`1 b-${item}`), { timeout: 3_000 });
+      const watch = watchRows(grids()[0]!);
+      pressIn(0, "ArrowUp", { altKey: true });
+      await waitFor(() => expect(core.revision).toBe(1));
+      await waitFor(() => expect(paneSelection(0)).toBe(`0 b-${item}`), { timeout: 3_000 });
+      // Settled: nothing more arrives that would move the selection again.
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      expect(paneSelection(0), timing.name).toBe(`0 b-${item}`);
+      watch.stop();
+      expect(Math.min(...watch.counts), `${timing.name}: the tree emptied`).toBeGreaterThan(3);
+      cleanup();
+    }
+  }, 30_000);
+}
+
+test("Undo, Redo, Duplicate, Delete, Add and a value edit keep the right row selected in two panes, at every timing", async () => {
+  for (const timing of TIMINGS) {
+    core.load(LONG_LIST, 0);
+    core.moves = [];
+    core.undoSteps = [];
+    core.redoSteps = [];
+    core.delay = timing.delay;
+    caret = core.rowAt([2_000, 1]).startByte;
+    const { external } = renderPanes(2);
+    await waitFor(() => { expect(paneSelection(0)).toBe(`1 b-2000`); expect(paneSelection(1)).toBe(`1 b-2000`); }, { timeout: 3_000 });
+    const watch = [watchRows(grids()[0]!), watchRows(grids()[1]!)];
+    const settle = async (pane0: string, pane1: string) => {
+      await waitFor(() => { expect(paneSelection(0)).toBe(pane0); expect(paneSelection(1)).toBe(pane1); }, { timeout: 3_000 });
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      expect(paneSelection(0), timing.name).toBe(pane0);
+      expect(paneSelection(1), timing.name).toBe(pane1);
+    };
+    // Duplicate "b": the copy is selected here, the other pane keeps "b".
+    pressIn(0, "d", { metaKey: true });
+    await settle("2 b-2000", "1 b-2000");
+    // Delete the copy: "c" is selected here.
+    pressIn(0, "Delete");
+    await settle("2 c-2000", "1 b-2000");
+    // Undo and Redo, from elsewhere: each pane follows its own row.
+    external(() => core.undo());
+    await settle("3 c-2000", "1 b-2000");
+    external(() => core.redo());
+    await settle("2 c-2000", "1 b-2000");
+    // A value edit from the other pane, then Add after it there.
+    pressIn(1, "Enter");
+    const input = await screen.findByRole("textbox", { name: "Value" });
+    fireEvent.change(input, { target: { value: "B" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(paneSelection(1)).toBe("1 "), { timeout: 3_000 });
+    await settle("2 c-2000", "1 ");
+    // Add after it there: the new item's value is edited; Escape leaves it empty.
+    pressIn(1, "Enter", { metaKey: true });
+    fireEvent.keyDown(await screen.findByRole("textbox", { name: "Value" }), { key: "Escape" });
+    await settle("3 c-2000", "2 ");
+    watch.forEach(({ stop }) => stop());
+    for (const { counts } of watch) expect(Math.min(...counts), `${timing.name}: the tree emptied`).toBeGreaterThan(3);
+    cleanup();
+  }
+}, 60_000);
+
+test("holding Alt+Up and pressing Undo quickly: the newest revision wins, with the row and expanded rows kept", async () => {
+  core.load(LONG_LIST, 0);
+  core.delay = (request) => request.id === "structure.children" ? 5 : 2;
+  caret = core.rowAt([1_000, 2]).startByte;
+  const { external } = renderPanes();
+  await waitFor(() => expect(paneSelection(0)).toBe("2 c-1000"), { timeout: 3_000 });
+  // Key repeat: Alt+Up arrives again before the tree has been read after the first.
+  pressIn(0, "ArrowUp", { altKey: true });
+  await waitFor(() => expect(core.revision).toBe(1));
+  pressIn(0, "ArrowUp", { altKey: true });
+  pressIn(0, "ArrowUp", { altKey: true });
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  const moved = core.revision;
+  expect(moved).toBeGreaterThanOrEqual(1);
+  await waitFor(() => expect(paneSelection(0)).toBe(`${2 - moved} c-1000`), { timeout: 3_000 });
+  // Several undos in quick succession, from elsewhere.
+  for (let step = 0; step < moved; step += 1) external(() => core.undo());
+  await waitFor(() => expect(paneSelection(0)).toBe("2 c-1000"), { timeout: 3_000 });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  expect(paneSelection(0)).toBe("2 c-1000");
+  // Root is scrolled away; the item holding the row is on show, still expanded.
+  expect(paneRow(0, "1000")).toHaveAttribute("aria-expanded", "true");
+});
+
+test("a key pressed while the tree is read again acts on the row that was visible, or does nothing", async () => {
+  for (const timing of TIMINGS) {
+    core.load(LONG_LIST, 0);
+    core.moves = [];
+    core.undoSteps = [];
+    core.edits = [];
+    core.delay = timing.delay;
+    caret = core.rowAt([500, 1]).startByte;
+    renderPanes();
+    await waitFor(() => expect(paneSelection(0)).toBe("1 b-500"), { timeout: 3_000 });
+    pressIn(0, "ArrowUp", { altKey: true });
+    // Pressed at once, and again a moment later, while the tree is still being read.
+    pressIn(0, "Delete");
+    await new Promise((resolve) => setTimeout(resolve, 3));
+    pressIn(0, "Delete");
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    const list = core.value.kind === "array" ? core.value.items[500] : undefined;
+    const left = list?.kind === "array" ? list.items.map((value) => "value" in value ? value.value : "") : [];
+    // The move happened; a Delete removed the row shown as selected ("b") or nothing.
+    expect(left.includes("b-500") ? left : [...left, "b-500"].sort(), timing.name).toEqual(left.includes("b-500") ? ["b-500", "a-500", "c-500"].slice(0, left.length) : ["a-500", "b-500", "c-500"]);
+    expect(left[left.length - 1], timing.name).toBe("c-500");
+    cleanup();
+  }
+}, 30_000);
+
+
+test("rows added or removed above the view keep the top row at the same place on screen", async () => {
+  core.load(LONG_LIST, 0);
+  caret = core.rowAt([1_500, 1]).startByte;
+  const { external } = renderPanes();
+  await waitFor(() => expect(paneSelection(0)).toBe("1 b-1500"));
+  const grid = grids()[0]!;
+  // jsdom has no layout: a 400 px view, about 16 rows.
+  Object.defineProperty(grid, "clientHeight", { value: 400, configurable: true });
+  // Item 1,494 at the top, 7 px of it scrolled away; "b" (line 1,503) is in view.
+  act(() => { grid.scrollTop = 1_495 * 24 + 7; fireEvent.scroll(grid); });
+  await waitFor(() => expect(paneRow(0, "1494")).toBeDefined());
+  // Another view deletes item 10, far above: every row below moves up one line.
+  external(() => { core.edit({ action: "delete", row: core.rowAt([10]).id }); });
+  await waitFor(() => expect(core.revision).toBe(1));
+  // The item holding "b" is now item 1,499.
+  await waitFor(() => expect(paneRow(0, "1499")).toHaveAttribute("aria-expanded", "true"));
+  expect(paneSelection(0)).toBe("1 b-1500");
+  // The same row (now item 1,493) is at the top, at the same place: no jump.
+  expect(grid.scrollTop).toBe(1_494 * 24 + 7);
+  // Undo: back down one line, the same place on screen again.
+  external(() => core.undo());
+  await waitFor(() => expect(paneRow(0, "1500")).toHaveAttribute("aria-expanded", "true"));
+  expect(paneSelection(0)).toBe("1 b-1500");
+  expect(grid.scrollTop).toBe(1_495 * 24 + 7);
+});
+
+test("a row selected or collapsed while the tree is read again stays so after the switch", async () => {
+  for (const timing of TIMINGS) {
+    core.load(LONG_LIST, 0);
+    core.moves = [];
+    core.undoSteps = [];
+    core.delay = timing.delay;
+    caret = core.rowAt([500, 1]).startByte;
+    const { external } = renderPanes();
+    await waitFor(() => expect(paneSelection(0)).toBe("1 b-500"), { timeout: 3_000 });
+    pressIn(0, "ArrowUp", { altKey: true });
+    // While the old rows show: the row below "b" (that is "c") is chosen.
+    pressIn(0, "ArrowDown");
+    await waitFor(() => expect(core.revision).toBe(1));
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(paneSelection(0), timing.name).toBe("2 c-500");
+    // Collapsing the item while the tree is read again: it stays collapsed.
+    external(() => { core.edit({ action: "setValue", row: core.rowAt([0, 0]).id, value: "x" }); });
+    pressIn(0, "ArrowLeft");
+    pressIn(0, "ArrowLeft");
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(paneRow(0, "500"), timing.name).toHaveAttribute("aria-expanded", "false");
+    expect(paneSelection(0), timing.name).toBe("500 ");
+    cleanup();
+  }
+}, 30_000);
+
+test("after a reload from disk, the place is kept where rows can be matched", async () => {
+  core.load(LONG_LIST, 0);
+  core.delay = (request) => request.id === "structure.children" ? 4 : 1;
+  caret = core.rowAt([1_500, 1]).startByte;
+  const { external } = renderPanes();
+  await waitFor(() => expect(paneSelection(0)).toBe("1 b-1500"), { timeout: 3_000 });
+  const grid = grids()[0]!;
+  Object.defineProperty(grid, "clientHeight", { value: 400, configurable: true });
+  act(() => { grid.scrollTop = 1_495 * 24 + 7; fireEvent.scroll(grid); });
+  const watch = watchRows(grid);
+  // The file changed on disk, below the view: the last value. A reload starts a new revision
+  // with no Tree moves, so rows are matched by path, and every path still matches.
+  const changed = structuredClone(LONG_LIST) as { kind: "array"; items: { kind: "array"; items: { kind: "string"; value: string }[] }[] };
+  changed.items[2_999]!.items[2]!.value = "changed on disk";
+  external(() => { core.load(changed, core.revision + 1); core.moves = []; });
+  await waitFor(() => expect(core.revision).toBe(1));
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  watch.stop();
+  expect(paneSelection(0)).toBe("1 b-1500");
+  expect(grid.scrollTop).toBe(1_495 * 24 + 7);
+  expect(Math.min(...watch.counts)).toBeGreaterThan(3);
+});
+
+test("scrolling by hand while the tree is read again is kept", async () => {
+  core.load(LONG_LIST, 0);
+  core.delay = (request) => request.id === "structure.children" ? 10 : 2;
+  caret = core.rowAt([1_500, 1]).startByte;
+  renderPanes();
+  await waitFor(() => expect(paneSelection(0)).toBe("1 b-1500"), { timeout: 3_000 });
+  const grid = grids()[0]!;
+  Object.defineProperty(grid, "clientHeight", { value: 400, configurable: true });
+  act(() => { grid.scrollTop = 1_495 * 24; fireEvent.scroll(grid); });
+  pressIn(0, "ArrowUp", { altKey: true });
+  await waitFor(() => expect(core.revision).toBe(1));
+  // The user scrolls far away before the new rows arrive.
+  act(() => { grid.scrollTop = 200 * 24; fireEvent.scroll(grid); });
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  expect(grid.scrollTop).toBe(200 * 24);
 });

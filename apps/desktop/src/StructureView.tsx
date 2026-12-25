@@ -9,7 +9,7 @@ import { shortcutLabel } from "./commands";
 import { executeCommand, getViewport } from "./ipc";
 import { StructureModeSwitch } from "./StructureModeSwitch";
 import { ContextMenu, type MenuItem } from "./Toolbar";
-import { PAGE_ROWS, isContainer, lineAt, useStructureTree, type Line } from "./useStructureTree";
+import { PAGE_ROWS, isContainer, lineAt, useStructureTree, type Line, type StructureAnchor } from "./useStructureTree";
 
 const ROW_HEIGHT = 24;
 const OVERSCAN = 12;
@@ -91,6 +91,8 @@ export function StructureView({
 }) {
   const tree = useStructureTree(document.documentId, onStatus);
   const { state, segments, starts, lineCount, selected } = tree;
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
   const gridRef = useRef<HTMLDivElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
@@ -120,6 +122,10 @@ export function StructureView({
     }
   }, [document.documentId]);
 
+  /** The first row in view and how far it is scrolled past the top, to keep it in place. */
+  const topAnchorRef = useRef<() => StructureAnchor | null>(() => null);
+  const topAnchor = () => topAnchorRef.current();
+
   // Reads the tree on opening and again whenever the text changes.
   useEffect(() => {
     let cancelled = false;
@@ -129,7 +135,7 @@ export function StructureView({
     // the old revision, so it is closed without saving, and the user is told.
     if (editingRef.current) onStatus("The document changed, so the unfinished edit in Tree was not saved");
     setEditing(null);
-    void tree.refresh(caretByte, selectByte).then((next) => {
+    void tree.refresh(caretByte, selectByte, topAnchor()).then((next) => {
       if (cancelled || !next) return;
       if (firstLoad.current && !next.available) {
         onUnavailableRef.current({ reason: next.reason ?? "Tree is unavailable", problemByte: next.problemByte });
@@ -193,6 +199,7 @@ export function StructureView({
     }
     const at = tree.revision();
     if (at === null) return "Tree is still reading the document";
+    const chosen = selectedRef.current;
     try {
       const result = await executeCommand<StructureEditResult>({
         id: "structure.edit", context: { windowId: "main", documentId: document.documentId },
@@ -204,7 +211,8 @@ export function StructureView({
         if (next && selected) void startEdit(selected, next);
         return null;
       }
-      pendingSelect.current = result.selectByte ?? null;
+      // The edit names the row to select, unless another row was chosen since.
+      pendingSelect.current = selectedRef.current === chosen ? result.selectByte ?? null : null;
       pendingField.current = next;
       onDocumentChange?.(result.document);
       onStatus(EDIT_STATUS[edit.action]);
@@ -273,13 +281,49 @@ export function StructureView({
     ? filtering ? filterRows.findIndex((row) => row.id === selected.id) : tree.lineOf(selected.id)
     : -1;
 
-  // Keeps the selected row in sight when something asks for it.
-  useEffect(() => {
-    if (!selected || selectedLine < 0 || !gridRef.current) return;
+  topAnchorRef.current = () => {
     const grid = gridRef.current;
-    const top = selectedLine * ROW_HEIGHT;
+    if (!grid || filtering) return null;
+    const rows = Math.max(1, Math.ceil((grid.clientHeight || height) / ROW_HEIGHT));
+    const top = Math.floor(grid.scrollTop / ROW_HEIGHT);
+    for (let index = top; index < Math.min(totalLines, top + rows); index += 1) {
+      const line = lineAtIndex(index);
+      if (line?.kind === "row") return { id: line.row.id, offset: grid.scrollTop - index * ROW_HEIGHT, rows, scrollTop: grid.scrollTop };
+    }
+    return null;
+  };
+
+  /** Scrolls only as far as needed to show a line. */
+  const showLine = (grid: HTMLDivElement, line: number) => {
+    const top = line * ROW_HEIGHT;
     if (top < grid.scrollTop) grid.scrollTop = top;
     else if (top + ROW_HEIGHT > grid.scrollTop + grid.clientHeight) grid.scrollTop = top + ROW_HEIGHT - grid.clientHeight;
+  };
+
+  // After a refresh, before the new rows are painted: the row that was at
+  // the top of the view stays at the same place, and the view scrolls only
+  // if the selected row would be out of sight.
+  useLayoutEffect(() => {
+    const place = tree.placement;
+    const grid = gridRef.current;
+    if (!place || !grid) return;
+    // Scrolled by hand while the tree was read again: that place is kept.
+    if (place.scrollTop !== null && Math.abs(grid.scrollTop - place.scrollTop) > 1) { setScrollTop(grid.scrollTop); return; }
+    if (place.anchor !== null) {
+      const line = tree.lineOf(place.anchor);
+      if (line >= 0) grid.scrollTop = line * ROW_HEIGHT + place.offset;
+    }
+    if (selectedLine >= 0) showLine(grid, selectedLine);
+    setScrollTop(grid.scrollTop);
+  }, [tree.placement]);
+
+  // Shows the selected row when something asks for it, once its line is known.
+  const handledScroll = useRef(0);
+  useEffect(() => {
+    if (handledScroll.current === tree.scrollRequest) return;
+    if (!selected || selectedLine < 0 || !gridRef.current) return;
+    handledScroll.current = tree.scrollRequest;
+    showLine(gridRef.current, selectedLine);
   }, [tree.scrollRequest, selectedLine]);
 
   const first = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
