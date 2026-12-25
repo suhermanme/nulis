@@ -1,6 +1,6 @@
 # M59 handover — binary property lists in a read-only Tree
 
-Fourth and last milestone of `docs/IMPROVEMENT_PLAN_7.md` (ADR-0027). The owner approved it on 2026-12-25, once CI was green on the M58 pull request (#42, all 14 checks). It is on branch `feat/binary-plist-m59`, made from `feat/xml-editing-m58` at `a1b040d`, in one commit. The branch is local only: it is not pushed and has no pull request. Nothing is merged, and the version is unchanged (0.6.0).
+Fourth and last milestone of `docs/IMPROVEMENT_PLAN_7.md` (ADR-0027). The owner approved it on 2026-12-25, once CI was green on the M58 pull request (#42, all 14 checks). It is on branch `feat/binary-plist-m59`, made from `feat/xml-editing-m58` at `a1b040d`, in one commit. The branch is pushed, with a pull request against `main`. Nothing is merged, and the version is unchanged (0.6.0).
 
 Scope, as the plan (M59, §4.6 change 8) and the owner's message set it:
 - a `bplist00` file opens as a read-only **Tree**, with **Hex** one click away;
@@ -180,6 +180,10 @@ NULIS_MEASURE=bplist /usr/bin/time -l target/release/build/nulis-core/*/out/stru
 - The plan names an "object limit". The row limit is the one that matters, since every object is at least one row, so I did not add a separate object count limit. The object count itself is bounded by the file: each offset takes at least one byte of the table.
 - **Fixed while writing the handover, not in the plan:** the hex view starts at the last reveal target whenever it mounts, and nothing cleared it. After one Show in Hex, every later Tree → Hex would have opened at that old object. Switching from a binary property list's Tree now sets the target to the selected row, or clears it. The text editor has the same habit with its own reveal target. I left that alone because it is older than M59 and outside its scope.
 
+## Manual check (owner, 2026-12-25)
+
+The owner tested the build (`~/Desktop/Nulis.app`, commit `e630dde`) by hand on macOS with 18 binary property lists: 4 valid, 7 damaged and 7 hostile. The valid ones show the right tree. All the damaged and hostile ones open in Hex without a crash or freeze.
+
 ## Not tested
 
 - Windows and Linux by hand, and screen readers.
@@ -203,4 +207,4 @@ The build is `~/Desktop/Nulis.app`. It shares settings, the session and recovery
 
 ## Next
 
-M59 waits for the owner's manual check. Plan 7 is then complete. Pull request #42 (M58) is open; this branch is made from it. Nothing is merged by me, and the version is unchanged.
+The owner checked M59 by hand (see above). Pull request #42 (M58) is merged into `main` as `d50c26c`, whose tree is the same as this branch's base, so no rebase was needed. The M59 pull request is opened against `main`. Nothing is merged by me, and the version is unchanged.
