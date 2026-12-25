@@ -40,7 +40,7 @@ nulis-lsp                   one LSP client (JSON-RPC over stdio), adapters into 
 | `preview` | one | Markdown | a preview kind; the core serves bounded source, the UI renders |
 | `commands` | many | — (plugins) | command contributions, as in plugin API v1 |
 | `symbols` | one | JSON (`pair`) | existing bounded symbol list |
-| `structure` | one | plist (opens in Tree), XML/XSL (opens in Raw) | a tree kind and default mode; rows come from the core's `structure.*` commands (Plan 7, ADR-0027) |
+| `structure` | one | plist (opens in Tree, editable there), XML/XSL (opens in Raw, read-only in Tree) | a tree kind and default mode; rows come from the core's `structure.*` commands, and `structure.edit` changes a property list (Plan 7, ADR-0027) |
 
 A language needs none of these to open; Plain Text has none.
 

@@ -108,8 +108,9 @@ vi.mock("./EditorViewport", () => ({
 
 // Tree reads rows from the core; here it only offers the calls it makes to the workbench.
 vi.mock("./StructureView", () => ({
-  StructureView: ({ document, onChooseMode, onShowInRaw, onUnavailable, onFindNext }: {
-    document: { name: string };
+  StructureView: ({ document, onChooseMode, onShowInRaw, onUnavailable, onFindNext, onDocumentChange }: {
+    document: { name: string; revision: string };
+    onDocumentChange?: (document: object) => void;
     onFindNext?: (previous: boolean) => void;
     onChooseMode: (mode: "tree" | "raw") => void;
     onShowInRaw: (byte: string) => void;
@@ -123,6 +124,9 @@ vi.mock("./StructureView", () => ({
       <button type="button" onClick={() => onChooseMode("raw")}>Raw for {document.name}</button>
       <button type="button" onClick={() => onShowInRaw("17")}>Show row of {document.name} in Raw</button>
       <button type="button" onClick={() => onFindNext?.(false)}>F3 in {document.name} tree</button>
+      {onDocumentChange ? <button type="button" onClick={() => onDocumentChange({ ...document, revision: String(Number(document.revision) + 1), dirty: true })}>
+        Edit {document.name} in Tree
+      </button> : null}
     </div>;
   },
 }));
@@ -2999,6 +3003,18 @@ describe("Tree and Raw", () => {
   const savedAfter = async (check: (session: WorkbenchSession | undefined) => void) => {
     await waitFor(() => check(lastSave()), { timeout: 2000 });
   };
+
+  test("a Tree edit marks the document unsaved and is checkpointed for recovery", async () => {
+    responses["file.new"] = [plist("Info.plist")];
+    render(<App />);
+    await screen.findByText("Nulis 0.1.0");
+    fireEvent.click(screen.getByRole("button", { name: "New text file" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Info.plist in Tree" }));
+    await waitFor(() => expect(screen.getByRole("tab", { name: /Info\.plist/ })).toHaveAccessibleName(/unsaved|modified|•/i));
+    await waitFor(() => expect(executeCommand).toHaveBeenCalledWith({
+      id: "recovery.checkpoint", context: { windowId: "main", documentId: "document-1" }, arguments: {},
+    }), { timeout: 2000 });
+  });
 
   test("a property list opens in Tree and XML in Raw; only an explicit choice is saved", async () => {
     responses["file.new"] = [plist("Info.plist"), xml("feed.xml")];

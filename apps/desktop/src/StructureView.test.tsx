@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { DocumentSummary, ExecuteCommandRequest, StructurePathStep, StructureRow } from "./contracts";
+import type { DocumentSummary, ExecuteCommandRequest, StructureEdit, StructurePathStep, StructureRow } from "./contracts";
 import { executeCommand, getViewport } from "./ipc";
 import { StructureView } from "./StructureView";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
@@ -18,6 +19,37 @@ type Value =
 
 interface FakeNode { row: StructureRow; parent: number | null; children: number[] }
 
+/** How a Tree edit moved rows: paths read before it, mapped to after it (null: the row is gone). */
+type PathMap = (path: StructurePathStep[]) => StructurePathStep[] | null;
+interface FakeMove { from: number; to: number; map: PathMap }
+interface FakeStep { before: Value; after: Value; forward: PathMap; inverse: PathMap }
+
+const clone = (value: Value): Value => structuredClone(value);
+const childrenOf = (value: Value): Value[] => value.kind === "dictionary" ? value.entries.map(([, child]) => child)
+  : value.kind === "array" ? value.items : [];
+
+/** A row move inside the container at `parent` (child indexes): what the core's remap does. */
+function remap(parent: number[], change: { insert: number } | { remove: number } | { swap: [number, number] }): PathMap {
+  return (path) => {
+    // A path starts with the top value's own step.
+    const depth = parent.length + 1;
+    if (path.length <= depth || parent.some((index, at) => path[at + 1]!.index !== index)) return path;
+    const step = { ...path[depth]! };
+    if ("insert" in change) {
+      if (step.index >= change.insert) step.index += 1;
+      step.siblings += 1;
+    } else if ("remove" in change) {
+      if (step.index === change.remove) return null;
+      if (step.index > change.remove) step.index -= 1;
+      step.siblings -= 1;
+    } else {
+      const [a, b] = change.swap;
+      if (step.index === a) step.index = b; else if (step.index === b) step.index = a;
+    }
+    return [...path.slice(0, depth), step, ...path.slice(depth + 1)];
+  };
+}
+
 /** A small stand-in for the core: rows in pre-order, ids valid for one revision. */
 class FakeCore {
   revision = 0;
@@ -25,9 +57,16 @@ class FakeCore {
   kind: "plist" | "xml" = "plist";
   nodes: FakeNode[] = [];
   roots: number[] = [];
+  value: Value = { kind: "array", items: [] };
+  moves: FakeMove[] = [];
+  undoSteps: FakeStep[] = [];
+  redoSteps: FakeStep[] = [];
+  edits: StructureEdit[] = [];
+  readOnly = false;
 
   load(value: Value, revision: number) {
     this.revision = revision;
+    this.value = clone(value);
     this.nodes = [];
     let byte = 0;
     const stack: { value: Value; key?: string; parent: number | null; depth: number; index: number }[] = [
@@ -67,6 +106,126 @@ class FakeCore {
     if (String(expected) !== String(this.revision)) throw new Error("stale revision");
   }
 
+  pathOf(id: number): number[] {
+    const path: number[] = [];
+    for (let at: number | null = id; at !== null && this.nodes[at]!.parent !== null; at = this.nodes[at]!.parent) {
+      path.unshift(this.nodes[at]!.row.index);
+    }
+    return path;
+  }
+
+  rowAt(path: number[]): StructureRow {
+    let id = this.roots[0]!;
+    for (const index of path) id = this.nodes[id]!.children[index]!;
+    return this.nodes[id]!.row;
+  }
+
+  /** Loads the next revision and records how rows moved, as the core does for a Tree edit. */
+  commit(value: Value, map: PathMap) {
+    const from = this.revision;
+    this.load(value, from + 1);
+    this.moves.push({ from, to: this.revision, map });
+  }
+
+  undo() {
+    const step = this.undoSteps.pop()!;
+    this.redoSteps.push(step);
+    this.commit(step.before, step.inverse);
+  }
+
+  redo() {
+    const step = this.redoSteps.pop()!;
+    this.undoSteps.push(step);
+    this.commit(step.after, step.forward);
+  }
+
+  /** A small planner over the fake's values: enough to move rows the way the core does. */
+  edit(edit: StructureEdit): unknown {
+    if (this.readOnly) throw new Error("The document is read-only");
+    this.edits.push(edit);
+    const path = this.pathOf(edit.row);
+    const before = clone(this.value);
+    const after = clone(this.value);
+    let target: Value = after;
+    for (const index of path) target = childrenOf(target)[index]!;
+    const parentPath = path.slice(0, -1);
+    let parent: Value = after;
+    for (const index of parentPath) parent = childrenOf(parent)[index]!;
+    const at = path.at(-1) ?? 0;
+    const entries = parent.kind === "dictionary" ? parent.entries : null;
+    const items = parent.kind === "array" ? parent.items : null;
+    const insert = (index: number, key: string, value: Value) => {
+      if (entries) entries.splice(index, 0, [key, value]); else items?.splice(index, 0, value);
+    };
+    let map: PathMap = (same) => same;
+    let select = path;
+    switch (edit.action) {
+      case "setValue":
+        if (target.kind === "integer" && !/^-?\d+$/.test(edit.value)) {
+          throw new Error(`<integer> must hold a whole number, not "${edit.value}"`);
+        }
+        if ("value" in target) target.value = edit.value;
+        break;
+      case "setKey":
+        if (entries?.some(([key], index) => key === edit.key && index !== at)) throw new Error(`The key “${edit.key}” is already used here`);
+        if (entries) entries[at]![0] = edit.key;
+        break;
+      case "changeType":
+        if (!edit.confirm && "value" in target && edit.to === "integer" && !/^-?\d+$/.test(target.value)) {
+          return { confirm: `Changing “${entries?.[at]?.[0] ?? at}” to Integer replaces its value with 0.` };
+        }
+        Object.assign(target, { kind: edit.to, value: edit.to === "integer" && "value" in target && !/^-?\d+$/.test(target.value) ? "0" : "value" in target ? target.value : "" });
+        break;
+      case "add": {
+        const fresh: Value = { kind: "string", value: edit.value ?? "" };
+        if (edit.inside) {
+          const inside = childrenOf(target).length;
+          if (target.kind === "dictionary") target.entries.push([edit.key ?? "New item", fresh]); else if (target.kind === "array") target.items.push(fresh);
+          map = remap(path, { insert: inside });
+          select = [...path, inside];
+        } else {
+          insert(at + 1, edit.key ?? "New item", fresh);
+          map = remap(parentPath, { insert: at + 1 });
+          select = [...parentPath, at + 1];
+        }
+        break;
+      }
+      case "delete": {
+        if (path.length === 0) throw new Error("The top value can't be deleted");
+        if (entries) entries.splice(at, 1); else items?.splice(at, 1);
+        map = remap(parentPath, { remove: at });
+        const left = childrenOf(parent).length;
+        select = left === 0 ? parentPath : [...parentPath, Math.min(at, left - 1)];
+        break;
+      }
+      case "duplicate": {
+        const key = entries ? `${entries[at]![0]} copy` : "";
+        insert(at + 1, key, clone(target));
+        map = remap(parentPath, { insert: at + 1 });
+        select = [...parentPath, at + 1];
+        break;
+      }
+      case "move": {
+        const to = edit.direction === "up" ? at - 1 : at + 1;
+        const list: unknown[] = entries ?? items ?? [];
+        if (to < 0 || to >= list.length) throw new Error("There is nothing to swap with");
+        [list[at], list[to]] = [list[to], list[at]];
+        map = remap(parentPath, { swap: [at, to] });
+        select = [...parentPath, to];
+        break;
+      }
+    }
+    if (JSON.stringify(after) === JSON.stringify(before)) return {};
+    const inverse: PathMap = edit.action === "add" || edit.action === "duplicate"
+      ? remap(edit.action === "add" && edit.inside ? path : parentPath, { remove: select.at(-1)! })
+      : edit.action === "delete" ? remap(parentPath, { insert: at })
+      : edit.action === "move" ? map : (same) => same;
+    this.undoSteps.push({ before, after: clone(after), forward: map, inverse });
+    this.redoSteps = [];
+    this.commit(after, map);
+    return { document: { ...summary(String(this.revision)), dirty: true }, selectByte: this.rowAt(select).startByte };
+  }
+
   handle(request: ExecuteCommandRequest): unknown {
     const args = request.arguments as Record<string, unknown>;
     switch (request.id) {
@@ -102,9 +261,17 @@ class FakeCore {
         return { revision: String(this.revision), matched, truncated: false,
           rows: [...keep].sort((a, b) => a - b).map((id) => this.nodes[id]!.row) };
       }
+      case "structure.edit":
+        this.check(args.expectedRevision);
+        return this.edit(args.edit as StructureEdit);
       case "structure.resolve": {
         this.check(args.expectedRevision);
-        const rows = (args.paths as StructurePathStep[][]).map((path) => {
+        // Tree edits since `fromRevision` say where rows went.
+        const chain = args.fromRevision === undefined ? [] : this.moves.filter((move) => move.from >= Number(args.fromRevision));
+        const rows = (args.paths as StructurePathStep[][]).map((original) => {
+          let path: StructurePathStep[] | null = original;
+          for (const move of chain) if (path) path = move.map(path);
+          if (!path) return null;
           let ids = this.roots;
           let found: StructureRow | null = null;
           for (const step of path) {
@@ -417,4 +584,250 @@ test("a shortened value ends with one ellipsis", async () => {
   await waitFor(() => expect(row("Root")).toBeDefined());
   press("ArrowRight");
   await waitFor(() => expect(nameValue()).toBe(`${long}…`));
+});
+
+/** Panes on one document that take each changed summary, as App does with `upsertDocument`. */
+function renderPanes(count = 1, props: Partial<Parameters<typeof StructureView>[0]> = {}) {
+  const onStatus = vi.fn();
+  const onDocumentChange = vi.fn();
+  let setRevision: (revision: string) => void = () => undefined;
+  function Panes() {
+    const [revision, set] = useState("0");
+    setRevision = set;
+    return <>{Array.from({ length: count }, (_, pane) => <StructureView key={pane} document={summary(revision)} active={pane === 0}
+      onStatus={onStatus} onChooseMode={vi.fn()} onShowInRaw={vi.fn()} onUnavailable={vi.fn()}
+      onDocumentChange={(next) => { onDocumentChange(next); set(next.revision); }} {...props} />)}</>;
+  }
+  render(<Panes />);
+  /** Undo or redo in another view: the core's text changed, so every pane reads again. */
+  const external = (change: () => void) => act(() => { change(); setRevision(String(core.revision)); });
+  return { onStatus, onDocumentChange, external };
+}
+
+const grids = () => screen.getAllByRole("treegrid");
+const paneRow = (pane: number, name: string) => within(grids()[pane]!).getAllByRole("row")
+  .find((item) => item.querySelector(".structure-label")?.textContent === name);
+const paneNames = (pane: number) => within(grids()[pane]!).getAllByRole("row").map((item) => item.querySelector(".structure-label")?.textContent);
+const paneSelected = (pane: number) => within(grids()[pane]!).getAllByRole("row")
+  .find((item) => item.getAttribute("aria-selected") === "true")?.querySelector(".structure-label")?.textContent;
+const pressIn = (pane: number, key: string, init: KeyboardEventInit = {}) => act(() => { fireEvent.keyDown(grids()[pane]!, { key, ...init }); });
+
+/** Expands Root and Sizes in a pane, then selects `name`. */
+async function openSizes(pane: number, name: string) {
+  await waitFor(() => expect(paneRow(pane, "Root")).toBeDefined());
+  fireEvent.mouseDown(paneRow(pane, "Root")!, { button: 0 });
+  pressIn(pane, "ArrowRight");
+  await waitFor(() => expect(paneRow(pane, "Sizes")).toBeDefined());
+  fireEvent.mouseDown(paneRow(pane, "Sizes")!, { button: 0 });
+  pressIn(pane, "ArrowRight");
+  await waitFor(() => expect(paneRow(pane, "1")).toBeDefined());
+  fireEvent.mouseDown(paneRow(pane, name)!, { button: 0 });
+}
+
+const sizes = () => core.value.kind === "dictionary" ? core.value.entries.find(([key]) => key === "Sizes")?.[1] : undefined;
+const sizeValues = () => { const value = sizes(); return value?.kind === "array" ? value.items.map((item) => "value" in item ? item.value : "") : []; };
+
+test("Enter edits a value in place, as one edit at the row's revision; the row stays selected", async () => {
+  const { onDocumentChange, onStatus } = renderPanes();
+  await openSizes(0, "1");
+  pressIn(0, "Enter");
+  const input = await screen.findByRole("textbox", { name: "Value" });
+  expect(input).toHaveValue("14");
+  fireEvent.change(input, { target: { value: "16" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(onDocumentChange).toHaveBeenCalledTimes(1));
+  expect(core.edits).toEqual([{ action: "setValue", row: core.rowAt([2, 1]).id, value: "16" }]);
+  await waitFor(() => expect(paneRow(0, "1")).toHaveTextContent("16"));
+  expect(paneSelected(0)).toBe("1");
+  expect(paneRow(0, "Sizes")).toHaveAttribute("aria-expanded", "true");
+  expect(onStatus).toHaveBeenCalledWith("Changed the value");
+  const request = vi.mocked(executeCommand).mock.calls.map(([call]) => call).find((call) => call.id === "structure.edit");
+  expect(request?.arguments).toMatchObject({ expectedRevision: "0" });
+});
+
+test("F2 edits the key, Escape cancels without asking the core, and Tab moves to the next cell", async () => {
+  renderPanes();
+  await waitFor(() => expect(paneRow(0, "Root")).toBeDefined());
+  pressIn(0, "ArrowRight");
+  await waitFor(() => expect(paneRow(0, "Name")).toBeDefined());
+  fireEvent.mouseDown(paneRow(0, "Name")!, { button: 0 });
+  pressIn(0, "F2");
+  let input = await screen.findByRole("textbox", { name: "Key" });
+  fireEvent.change(input, { target: { value: "Title" } });
+  fireEvent.keyDown(input, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Key" })).toBeNull());
+  expect(core.edits).toEqual([]);
+  expect(paneRow(0, "Name")).toBeDefined();
+
+  pressIn(0, "F2");
+  input = await screen.findByRole("textbox", { name: "Key" });
+  fireEvent.change(input, { target: { value: "Title" } });
+  fireEvent.keyDown(input, { key: "Tab" });
+  // The key is written, then the same row's type cell opens; Tab again reaches the value.
+  const type = await screen.findByRole("combobox", { name: "Type" });
+  expect(core.edits).toEqual([{ action: "setKey", row: 1, key: "Title" }]);
+  expect(paneSelected(0)).toBe("Title");
+  fireEvent.keyDown(type, { key: "Tab" });
+  expect(await screen.findByRole("textbox", { name: "Value" })).toHaveValue("Nulis");
+  expect(core.edits).toHaveLength(1);
+});
+
+test("a type change that would lose the value asks first; Cancel changes nothing", async () => {
+  const { onDocumentChange } = renderPanes();
+  await waitFor(() => expect(paneRow(0, "Root")).toBeDefined());
+  pressIn(0, "ArrowRight");
+  await waitFor(() => expect(paneRow(0, "Name")).toBeDefined());
+  fireEvent.contextMenu(paneRow(0, "Name")!);
+  fireEvent.click(screen.getByRole("menuitem", { name: /Change Type/ }));
+  const type = await screen.findByRole("combobox", { name: "Type" });
+  fireEvent.change(type, { target: { value: "integer" } });
+  fireEvent.keyDown(type, { key: "Enter" });
+  const dialog = await screen.findByRole("dialog", { name: "Change the type?" });
+  expect(dialog).toHaveTextContent("Changing “Name” to Integer replaces its value with 0.");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(onDocumentChange).not.toHaveBeenCalled();
+  expect(core.revision).toBe(0);
+
+  fireEvent.contextMenu(paneRow(0, "Name")!);
+  fireEvent.click(screen.getByRole("menuitem", { name: /Change Type/ }));
+  const again = await screen.findByRole("combobox", { name: "Type" });
+  fireEvent.change(again, { target: { value: "integer" } });
+  fireEvent.keyDown(again, { key: "Enter" });
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Change Type" }));
+  await waitFor(() => expect(paneRow(0, "Name")).toHaveTextContent("Integer"));
+  expect(core.edits.at(-1)).toEqual({ action: "changeType", row: 1, to: "integer", confirm: true });
+});
+
+test("a refused edit shows why and changes nothing", async () => {
+  const { onDocumentChange, onStatus } = renderPanes();
+  await openSizes(0, "0");
+  pressIn(0, "Enter");
+  const input = await screen.findByRole("textbox", { name: "Value" });
+  fireEvent.change(input, { target: { value: "twelve" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(onStatus).toHaveBeenCalledWith("<integer> must hold a whole number, not \"twelve\""));
+  expect(onDocumentChange).not.toHaveBeenCalled();
+  expect(core.revision).toBe(0);
+  expect(paneRow(0, "0")).toHaveTextContent("12");
+  expect(paneSelected(0)).toBe("0");
+});
+
+test("after add, delete, duplicate, move, undo and redo, every pane keeps the right rows expanded and selected", async () => {
+  const { external } = renderPanes(2);
+  await openSizes(0, "0");
+  await openSizes(1, "1"); // The other pane watches "14".
+  const expectPanes = async (values: string[], selected0: string, selected1: string | undefined) => {
+    await waitFor(() => expect(sizeValues()).toEqual(values));
+    for (const pane of [0, 1]) {
+      await waitFor(() => expect(paneNames(pane)).toEqual(["Root", "Name", "Plugins", "Sizes", ...values.map((_, index) => String(index))]));
+      expect(paneRow(pane, "Sizes")).toHaveAttribute("aria-expanded", "true");
+    }
+    await waitFor(() => expect(paneSelected(0)).toBe(selected0));
+    expect(paneSelected(1)).toBe(selected1);
+  };
+
+  // Add after item 0: the new item is selected here; "14" moves to index 2 in the other pane.
+  pressIn(0, "Enter", { metaKey: true });
+  await screen.findByRole("textbox", { name: "Value" });
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Value" }), { key: "Escape" });
+  await expectPanes(["12", "", "14"], "1", "2");
+
+  // Undo and redo, in another view. The added row is gone, so this pane selects the row at
+  // the caret, which undo leaves where the item was.
+  external(() => { core.undo(); caret = core.rowAt([2, 1]).startByte; });
+  await expectPanes(["12", "14"], "1", "1");
+  // Redo: both panes follow "14" to index 2.
+  external(() => core.redo());
+  await expectPanes(["12", "", "14"], "2", "2");
+
+  // Delete the new item: the next one is selected here; "14" is back at index 1.
+  fireEvent.mouseDown(paneRow(0, "1")!, { button: 0 });
+  pressIn(0, "Delete");
+  await expectPanes(["12", "14"], "1", "1");
+
+  // Duplicate "14" from the other pane: it keeps "14"; this pane keeps it too.
+  pressIn(1, "d", { metaKey: true });
+  await expectPanes(["12", "14", "14"], "1", "2");
+
+  // Move "12" down from the first pane: both follow it or their own row.
+  fireEvent.mouseDown(paneRow(0, "0")!, { button: 0 });
+  pressIn(0, "ArrowDown", { altKey: true });
+  await expectPanes(["14", "12", "14"], "1", "2");
+  external(() => core.undo());
+  await expectPanes(["12", "14", "14"], "0", "2");
+  external(() => core.redo());
+  await expectPanes(["14", "12", "14"], "1", "2");
+});
+
+test("the row menu adds inside a container and deletes; the top value can't be deleted", async () => {
+  renderPanes();
+  await openSizes(0, "1");
+  fireEvent.contextMenu(paneRow(0, "Sizes")!);
+  fireEvent.click(screen.getByRole("menuitem", { name: /Add Item Inside/ }));
+  const value = await screen.findByRole("textbox", { name: "Value" });
+  fireEvent.change(value, { target: { value: "18" } });
+  fireEvent.keyDown(value, { key: "Enter" });
+  await waitFor(() => expect(sizeValues()).toEqual(["12", "14", "18"]));
+  expect(core.edits.slice(0, 2)).toEqual([
+    { action: "add", row: core.rowAt([2]).id, inside: true, kind: "string" },
+    { action: "setValue", row: core.rowAt([2, 2]).id, value: "18" },
+  ]);
+  await waitFor(() => expect(paneSelected(0)).toBe("2"));
+
+  fireEvent.contextMenu(paneRow(0, "2")!);
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Delete/ }));
+  await waitFor(() => expect(sizeValues()).toEqual(["12", "14"]));
+
+  fireEvent.contextMenu(paneRow(0, "Root")!);
+  expect(screen.getByRole("menuitem", { name: /^Delete/ })).toBeDisabled();
+  expect(screen.getByRole("menuitem", { name: /Move Up/ })).toBeDisabled();
+});
+
+test("a read-only document or a view without editing offers no edits", async () => {
+  render(<StructureView document={{ ...summary(), readOnly: true } as DocumentSummary} active onStatus={vi.fn()} onChooseMode={vi.fn()}
+    onShowInRaw={vi.fn()} onUnavailable={vi.fn()} onDocumentChange={vi.fn()} />);
+  await waitFor(() => expect(row("Root")).toHaveAttribute("aria-selected", "true"));
+  expect(grid()).toHaveAttribute("aria-readonly", "true");
+  press("ArrowRight");
+  await waitFor(() => expect(row("Name")).toBeDefined());
+  fireEvent.mouseDown(row("Name")!, { button: 0 });
+  press("Enter");
+  press("Delete");
+  expect(screen.queryByRole("textbox")).toBeNull();
+  fireEvent.contextMenu(row("Name")!);
+  expect(screen.queryByRole("menuitem", { name: /Edit Key/ })).toBeNull();
+  expect(core.edits).toEqual([]);
+});
+
+test("deleting and moving a row above expanded ones keeps them expanded in both panes, through undo and redo", async () => {
+  const { external } = renderPanes(2);
+  await openSizes(0, "Name");
+  await openSizes(1, "1");
+  fireEvent.mouseDown(paneRow(0, "Plugins")!, { button: 0 });
+  pressIn(0, "ArrowRight"); // Plugins is expanded in the first pane only.
+  await waitFor(() => expect(paneRow(0, "Enabled")).toBeDefined());
+  const expectPanes = async (first: string[], second: string[], selected0: string) => {
+    await waitFor(() => expect(paneNames(0)).toEqual(first));
+    await waitFor(() => expect(paneNames(1)).toEqual(second));
+    expect(paneRow(0, "Plugins")).toHaveAttribute("aria-expanded", "true");
+    expect(paneRow(1, "Sizes")).toHaveAttribute("aria-expanded", "true");
+    expect(paneSelected(0)).toBe(selected0);
+    expect(paneSelected(1)).toBe("1");
+  };
+
+  fireEvent.mouseDown(paneRow(0, "Name")!, { button: 0 });
+  pressIn(0, "Delete");
+  await expectPanes(["Root", "Plugins", "Enabled", "Sizes", "0", "1"], ["Root", "Plugins", "Sizes", "0", "1"], "Plugins");
+
+  fireEvent.mouseDown(paneRow(0, "Sizes")!, { button: 0 });
+  pressIn(0, "ArrowUp", { altKey: true });
+  await expectPanes(["Root", "Sizes", "0", "1", "Plugins", "Enabled"], ["Root", "Sizes", "0", "1", "Plugins"], "Sizes");
+
+  external(() => core.undo());
+  await expectPanes(["Root", "Plugins", "Enabled", "Sizes", "0", "1"], ["Root", "Plugins", "Sizes", "0", "1"], "Sizes");
+  external(() => { core.undo(); caret = core.rowAt([0]).startByte; });
+  await expectPanes(["Root", "Name", "Plugins", "Enabled", "Sizes", "0", "1"], ["Root", "Name", "Plugins", "Sizes", "0", "1"], "Sizes");
+  external(() => core.redo());
+  await expectPanes(["Root", "Plugins", "Enabled", "Sizes", "0", "1"], ["Root", "Plugins", "Sizes", "0", "1"], "Sizes");
 });

@@ -477,6 +477,30 @@ export interface StructureDetails {
   value?: string;
 }
 
+/** The value types of a property list. */
+export type PlistType = "string" | "integer" | "real" | "boolean" | "date" | "data" | "dictionary" | "array";
+
+/** One Tree edit of a property list (`structure.edit`), naming its row in the revision it was read from. */
+export type StructureEdit =
+  | { action: "setKey"; row: number; key: string }
+  | { action: "setValue"; row: number; value: string; format?: "base64" | "hex" }
+  /** A change that would lose a value or items comes back as a question unless `confirm` is set. */
+  | { action: "changeType"; row: number; to: PlistType; confirm?: boolean }
+  /** A new value after the row, or inside it as its last item. */
+  | { action: "add"; row: number; inside?: boolean; kind: PlistType; key?: string; value?: string }
+  | { action: "delete"; row: number }
+  | { action: "duplicate"; row: number }
+  | { action: "move"; row: number; direction: "up" | "down" };
+
+export interface StructureEditResult {
+  /** The document after the edit; absent when nothing changed. */
+  document?: DocumentSummary;
+  /** Ask this first; nothing was changed. */
+  confirm?: string;
+  /** Where the edited, new or next row starts, for the selection. */
+  selectByte?: string;
+}
+
 /** One configured language server, as `lsp.state` lists it. */
 export interface LanguageServerStatus {
   id: string;

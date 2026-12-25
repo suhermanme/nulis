@@ -238,9 +238,11 @@ export function useStructureTree(documentId: string, onStatus: (message: string)
    * rows and the selection are found again by path; one that is not certain
    * collapses, and the selection falls back to the row at `fallbackByte`.
    */
-  const refresh = useCallback(async (fallbackByte: () => Promise<string | null>) => {
+  const refresh = useCallback(async (fallbackByte: () => Promise<string | null>, selectByte: string | null = null) => {
     const keptExpanded = [...expandedRef.current].map((id) => pathOf(id)).filter((path) => path !== null);
-    const keptSelection = selectedRef.current ? pathOf(selectedRef.current.id) : null;
+    // A Tree edit in this view names the row to select; otherwise the selection is found again.
+    const keptSelection = selectByte === null && selectedRef.current ? pathOf(selectedRef.current.id) : null;
+    const fromRevision = revisionRef.current;
     let next: StructureState;
     try {
       next = await command<StructureState>("structure.state", documentId, {});
@@ -266,8 +268,9 @@ export function useStructureTree(documentId: string, onStatus: (message: string)
     const paths = keptSelection ? [...keptExpanded, keptSelection] : keptExpanded;
     if (paths.length > 0) {
       try {
+        // Tree edits since `fromRevision` (in any view) say exactly where rows went.
         const found = await command<StructureResolveResult>("structure.resolve", documentId, {
-          expectedRevision: next.revision, paths,
+          expectedRevision: next.revision, paths, ...(fromRevision ? { fromRevision } : {}),
         });
         if (revisionRef.current !== next.revision) return next;
         const rows = found.rows.slice(0, keptExpanded.length).filter((row): row is StructureRow => row !== null);
@@ -276,12 +279,13 @@ export function useStructureTree(documentId: string, onStatus: (message: string)
         expandedRef.current = ids;
         setExpanded(ids);
         const selection = keptSelection ? found.rows[found.rows.length - 1] : null;
+        if (selectByte !== null) { await revealByte(selectByte); return next; }
         if (selection) { await revealByte(selection.startByte); return next; }
       } catch {
         // Fall through to the row at the caret.
       }
     }
-    const byte = await fallbackByte();
+    const byte = selectByte ?? await fallbackByte();
     if (byte !== null) await revealByte(byte);
     return next;
   }, [documentId, loadPage, revealByte]);
