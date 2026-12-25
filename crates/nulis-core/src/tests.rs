@@ -1738,3 +1738,81 @@ fn terminal_lifecycle_is_exposed_through_capability_commands() {
     )
     .expect("close terminal");
 }
+
+#[test]
+fn tree_edits_run_as_commands_and_are_refused_while_a_macro_records() {
+    let application_data = tempfile::tempdir().expect("application data");
+    let core = NulisCore::with_session_root(application_data.path().into());
+    let created = core
+        .execute_command(
+            "file.new",
+            CommandContext::default(),
+            serde_json::json!({
+                "name": "Info.plist",
+                "initialText": "<plist version=\"1.0\">\n<dict>\n\t<key>A</key>\n\t<integer>1</integer>\n</dict>\n</plist>\n"
+            }),
+        )
+        .expect("create document");
+    let document_id = created["documentId"].as_str().expect("document ID");
+    let context = CommandContext {
+        window_id: Some("main".into()),
+        document_id: Some(document_id.into()),
+    };
+    core.execute_command(
+        "language.set",
+        context.clone(),
+        serde_json::json!({ "languageId": "plist" }),
+    )
+    .expect("language");
+    let state = core
+        .execute_command("structure.state", context.clone(), Value::Null)
+        .expect("state");
+    let revision = state["revision"].as_str().expect("revision").to_owned();
+    let page = core
+        .execute_command(
+            "structure.children",
+            context.clone(),
+            serde_json::json!({ "expectedRevision": revision, "parent": 0 }),
+        )
+        .expect("children");
+    let row = page["rows"][0]["id"].clone();
+    let set = serde_json::json!({
+        "expectedRevision": revision,
+        "edit": { "action": "setValue", "row": row, "value": "2" }
+    });
+
+    core.execute_command(
+        "automation.startRecording",
+        context.clone(),
+        serde_json::json!({ "id": "user.tree", "name": "Tree" }),
+    )
+    .expect("start recording");
+    let refused = core
+        .execute_command("structure.edit", context.clone(), set.clone())
+        .expect_err("refused while recording");
+    assert!(refused
+        .to_string()
+        .contains("Tree edits can't be recorded in a macro; switch to Raw to record this change"));
+    let unchanged = core
+        .execute_command("structure.state", context.clone(), Value::Null)
+        .expect("state");
+    assert_eq!(unchanged["revision"], revision.as_str());
+    core.execute_command("automation.cancelRecording", context.clone(), Value::Null)
+        .expect("cancel recording");
+
+    let edited = core
+        .execute_command("structure.edit", context.clone(), set)
+        .expect("edit");
+    assert_eq!(edited["document"]["dirty"], true);
+    assert!(edited["selectByte"].is_string());
+    // An unknown field is refused.
+    let refused = core.execute_command(
+        "structure.edit",
+        context,
+        serde_json::json!({
+            "expectedRevision": edited["document"]["revision"],
+            "edit": { "action": "delete", "row": row, "extra": true }
+        }),
+    );
+    assert!(refused.is_err());
+}

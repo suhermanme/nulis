@@ -270,7 +270,7 @@ Switch modes with any of these:
 
 Read-Only mode is hard to miss: the status bar badge and the toolbar button turn amber and read **READ ONLY**, the tab and the pane header show a lock, the editor toolbar gains an amber line, and the caret becomes a steady block instead of a blinking bar.
 
-In Read-Only mode, typing, Backspace, paste, cut, drag-and-drop, Transform, Replace, the JSON, XML, YAML, and plist tools, hexadecimal edits, macros, and Undo and Redo all leave the document untouched, and the status bar says that the document is read-only. The protection is enforced by the editor core, not only by the window, so no command, macro, or script can change a read-only document.
+In Read-Only mode, typing, Backspace, paste, cut, drag-and-drop, Transform, Replace, the JSON, XML, YAML, and plist tools, Tree edits, hexadecimal edits, macros, and Undo and Redo all leave the document untouched, and the status bar says that the document is read-only. The protection is enforced by the editor core, not only by the window, so no command, macro, or script can change a read-only document.
 
 The mode belongs to the document, not to one view: every tab and pane showing it switches together. It lasts until you switch it back or close the document; a document always opens in Edit mode. Read-Only mode does not change the file's permissions on disk.
 
@@ -552,7 +552,7 @@ Details worth knowing:
 
 - JSON keeps the order of keys and the exact spelling of numbers. Nothing is reordered or rewritten.
 - XML beautify only changes whitespace between elements. An element that contains text, or is marked `xml:space="preserve"`, is left exactly as written.
-- XML validation checks that the document is **well-formed**: one root element, matching tags, quoted and unique attributes, and complete `&…;` references. It does not validate against a DTD or schema, and it does not check namespaces.
+- XML validation checks that the document is **well-formed**: one root element, matching tags, quoted and unique attributes, complete `&…;` references, and only characters XML allows. Control characters other than tab, line feed and carriage return (U+0000–U+001F), and U+FFFE and U+FFFF, are reported where they are, whether written as themselves or as a reference such as `&#0;` or `&#x1B;`. It does not validate against a DTD or schema, and it does not check namespaces.
 - **YAML** validation checks every document in the file (separated by `---`) and also reports a key that appears twice in the same mapping, which YAML does not allow but many programs accept silently.
 - **YAML Beautify** re-writes the file from its values with two-space indentation; values and key order are kept. Because it starts from the values, it cannot keep comments, and it writes anchors and aliases (`&name`, `*name`) out in full; quoting and the spelling of numbers (such as `0x1F`) may also change. When the file has comments or anchors, Nulis says so and asks first; one Undo restores the file. A file with tags such as `!Ref` (common in CloudFormation templates) is not beautified at all, because the tags would be lost.
 - **plist** validation checks that the file is well-formed XML and a correct property list: one value inside `<plist>`, a `<key>` before every value in a `<dict>` and no key twice, only property-list elements, and values that read as their type: whole numbers in `<integer>` (up to 64 bits, `0x` hex allowed), numbers in `<real>`, dates such as `2026-10-20T09:14:02Z` in `<date>`, Base64 in `<data>`, and empty `<true/>` and `<false/>`. plist Beautify is the XML one. Binary property lists (`bplist00`) are not text and are not checked.
@@ -560,7 +560,7 @@ Details worth knowing:
 
 ### Tree view for property lists and XML
 
-A property list (`.plist`) or XML document can also be shown as a **Tree**: one row per value, element, or attribute. Switch with **Tree | Raw** at the left of the editor toolbar, or choose **View ▸ Tree View** (*Switch Between Tree and Raw* in the command palette). A property list opens in Tree and XML opens in Raw; whichever you pick for a file is remembered for it in the session. Tree only shows the document: it never changes the text, and edits are made in Raw.
+A property list (`.plist`) or XML document can also be shown as a **Tree**: one row per value, element, or attribute. Switch with **Tree | Raw** at the left of the editor toolbar, or choose **View ▸ Tree View** (*Switch Between Tree and Raw* in the command palette). A property list opens in Tree and XML opens in Raw; whichever you pick for a file is remembered for it in the session. A property list can be edited in Tree (see [Editing a property list in Tree](#editing-a-property-list-in-tree)); XML is shown read-only, and is edited in Raw.
 
 | Kind | Rows |
 | --- | --- |
@@ -575,7 +575,37 @@ A property list (`.plist`) or XML document can also be shown as a **Tree**: one 
 | Copy | Right-click a row (or **Shift F10**) for **Copy Value** and **Copy Path**. A path is a JSON Pointer for a property list (`/CFBundleIcons/0`) and an XPath for XML (`/page/title[2]/@lang`). **Ctrl/⌘ C** copies the value. |
 | See the text | **Show in Raw** in the row menu or the Tree toolbar puts the caret at the row in the text. |
 
-Tree is for reading. Commands that change the text by line, selection or caret are switched off while Tree shows, because the text they would change is not on screen: the Format menu's line, case, indentation, comment, sorting, number and column commands, line ending conversion, Delete Bookmarked Lines, Toggle Bookmark, Paste from History, and the like. Menus and the toolbar show them disabled, and the command palette marks them **Switch to Raw**. Click **Raw** to use them.
+#### Editing a property list in Tree
+
+| Action | How |
+| --- | --- |
+| Edit a value | **Enter**, or double-click the Value cell. **Enter** saves. In a string or a key, **Shift Enter** starts a new line; the hint under the cell says so. Text with several lines opens in a taller box over the rows below (above them near the bottom of the tree), up to eight lines, then scrolls. A Boolean offers true or false. A Date is written like `2026-12-25T09:30:00Z`. Data is Base64; the **Base64** button beside it switches to hex pairs (`48 69`) and back. Hex goes back to Base64 only when it is complete pairs of digits 0–9 and A–F (spaces and a leading `0x` are fine); otherwise the text stays as you typed it and the cell says why. |
+| Rename a key | **F2**, or double-click the Key cell. A key already used in the same dictionary is refused. |
+| Change a type | Double-click the Type cell, or **Change Type…** in the row menu. A value that fits the new type is kept (`12` from String to Integer). Otherwise Nulis asks before writing the new type's default value, or before dropping a dictionary's or array's items. |
+| Move between cells | **Tab** and **Shift Tab** save the cell and open the next or previous one in the row. **Escape** cancels without changing anything. Clicking elsewhere saves the cell too. |
+| Add | **Ctrl/⌘ Enter** adds an item after the selected row; **Ctrl/⌘ Shift Enter** (or Ctrl/⌘ Enter on the top value) adds one inside a dictionary or array, at the end. A new item is an empty string, with a unique key in a dictionary; its key or value opens for typing. |
+| Duplicate | **Ctrl/⌘ D**. A dictionary entry's copy is named "… copy". |
+| Move | **Alt/⌥ ↑** and **Alt/⌥ ↓** swap the row with the one above or below. A key always moves with its value. |
+| Delete | **Delete** or **Backspace**. The next row is selected. |
+
+Every action is also in the row menu (right-click or **Shift F10**). Each one is a single change to the text and one step of **Undo**; **Redo** puts it back.
+
+Tree changes only the text it must. Editing a value rewrites that value's element; adding or duplicating inserts a line that copies its neighbor's indentation and the file's line ending (CRLF stays CRLF). Everything else keeps its bytes: the encoding and byte order mark, the DOCTYPE, spacing, and comments. Comments go with the row they belong to:
+
+- A comment between a key and its value, or after the value on the same line, belongs to that row.
+- A comment directly above a row, with no blank line between them, belongs to that row: it moves and is deleted with it.
+- A comment with a blank line below it is a section comment and stays where it is.
+- A comment before a closing `</dict>` or `</array>` stays with that dictionary or array.
+
+Before anything changes, Nulis checks that the result is still a valid property list, and that the value is valid for its type: a whole number that fits in 64 bits, a real number, a date, Base64 or hex. If the check fails, or the document changed since the row was read, nothing changes: not the text, the undo history, or the unsaved mark. The cell stays open with what you typed and the reason under it, so you can correct it and press **Enter** again, or press **Escape** to cancel. If you clicked elsewhere, the cell stays open with the reason (it does not take the focus back) until you return to it. A character the file's encoding cannot store (Windows-1252, for example) is refused the same way, and so is a character XML does not allow, such as the control characters that terminal output can carry (U+0000–U+001F other than tab, line feed and carriage return, and U+FFFE and U+FFFF); the reason names the character.
+
+Confirming a cell without changing it changes nothing, however the value is written in the file. Line breaks inside a key or value are written with the file's own line ending (CRLF in a CRLF file); XML reads every line ending back as a line feed, so this is the same text. A carriage return on its own (written `&#13;` in the file) cannot be kept by the cell, because a text box turns it into a line break. Such a key or value is not opened in the cell; Nulis offers **Show in Raw** instead, so it is never changed without your knowing.
+
+An unfinished edit is never saved by accident. While you type, the row stays open even if you scroll it out of view. If the document changes in another pane, Tree reads it again, closes the cell without saving, and the status bar says so.
+
+Other panes showing the same document keep their rows expanded and selected, and so does Undo or Redo. In Read-Only mode the document cannot be edited in Tree either. Tree edits can't be recorded in a macro: while a macro records, they are refused, so switch to Raw to record the change.
+
+Apart from its own edits, Tree does not change the text. Commands that change the text by line, selection or caret are switched off while Tree shows, because the text they would change is not on screen: the Format menu's line, case, indentation, comment, sorting, number and column commands, line ending conversion, Delete Bookmarked Lines, Toggle Bookmark, Paste from History, and the like. Menus and the toolbar show them disabled, and the command palette marks them **Switch to Raw**. Click **Raw** to use them.
 
 Everything that shows a place in the text switches the document to Raw for the moment and then runs: Find and Replace from the Find window, Find in Files results, bookmarks, Problems, Go to Line and the other Go commands, Show in Raw, Beautify and Minify, and a Validate that finds a problem. Find Next and Find Previous (F3 and Shift+F3) repeat your last search from the selected row; if you have not searched yet, they open Find. Click **Tree** to go back; that temporary switch is not remembered. Undo, Redo, Save, Reload, Validate, Print and Export to PDF, View As, Read-Only mode, and the hexadecimal editor work from Tree as well.
 
@@ -752,7 +782,7 @@ Nulis keeps every operation bounded so that it stays responsive. The limits you 
 | Panes in one workspace | 16, nested at most 6 levels deep |
 | Workspace name | 80 characters |
 | JSON, XML, YAML, and plist tools | Documents up to 8 MiB |
-| Tree view | Documents up to 8 MiB, 1,000,000 rows, and 1,000 levels deep; values show their first 200 characters (Copy Value copies up to 1 MiB); the filter lists up to 2,000 matches |
+| Tree view | Documents up to 8 MiB, 1,000,000 rows, and 1,000 levels deep; values show their first 200 characters (Copy Value copies up to 1 MiB); the filter lists up to 2,000 matches; one Tree edit inserts at most 1 MiB (a larger duplicate or move is refused) |
 | One regular-expression match | 1 MiB |
 | Carets or selections | 1,024 |
 | Bookmarks per document | 1,024 |

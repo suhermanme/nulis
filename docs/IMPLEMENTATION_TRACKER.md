@@ -1,10 +1,10 @@
-# Implementation tracker (M19–M56)
+# Implementation tracker (M19–M57)
 
 Authoritative progress and handover record for `IMPROVEMENT_PLAN.md` (M19–M30), `IMPROVEMENT_PLAN_2.md` (M31–M35), `IMPROVEMENT_PLAN_3.md` (M36–M40), `IMPROVEMENT_PLAN_4.md` (M41–M48), `THEME_IMPLEMENTATION_PLAN.md` (M49), `IMPROVEMENT_PLAN_6.md` (M50–M55), and `IMPROVEMENT_PLAN_7.md` (M56–M59). Keep it in step with the repository; never mark work complete without the verification listed.
 
 ## Current state
 
-- **Plan 7 (M56–M59, Tree and Raw modes for plist and XML):** approved with changes on 2026-12-25 (ADR-0027). M56, the read-only Tree, was accepted by the owner after a manual check on 2026-12-25; branch `feat/structure-tree-m56` is in a pull request. The version is unchanged. IPC protocol **50**. M57 waits for the owner's approval. Details: the Plan 7 section below and `handover/M56_HANDOVER.md`.
+- **Plan 7 (M56–M59, Tree and Raw modes for plist and XML):** approved with changes on 2026-12-25 (ADR-0027). M56, the read-only Tree, was accepted by the owner after a manual check on 2026-12-25; branch `feat/structure-tree-m56` is in pull request #40 (CI green). M57, editing property lists in Tree, was accepted by the owner after a manual check on 2026-12-25; branch `feat/plist-editing-m57` is pushed and waits for pull request #40 to be merged before its own pull request. The version is unchanged. IPC protocol **51**. Details: the Plan 7 section below, `handover/M56_HANDOVER.md` and `handover/M57_HANDOVER.md`.
 - **Current milestone:** M49 custom themes is complete and **released in Nulis 0.5.1** (2026-10-26, tag `v0.5.1`; the work merged to `main` on 2026-10-25 at `bcf62f4`, `feat/theme-customization` deleted): catalog write path, `theme.save`, Appearance panel, preview scoping, spec and handover, plus the two follow-ups below — readability reporting, and the removal of the **Apply theme colors** switch (IPC protocol **48**, from 47). The full boundary run over the follow-ups is CI's on this release, recorded in the Plan 5 section. Open: the manual checks in `archive/handover/M49_HANDOVER.md` (the owner's macOS check of the readability notice passed on 2026-10-25), Windows and Linux, and `brew audit --cask --online` on the bumped cask (the cask itself is at 0.5.1 with the published `.dmg` hash, `brew style` clean; the audit needs the local tap trusted, which is the owner's call on their machine). M48 complete (2026-10-24); Nulis 0.5.0. Plan 4 is complete on `main`. **To resume plan 4, read the "Plan 4" section below.** Plan 3 is complete and released in Nulis 0.4.0 (2026-10-23).
 - **Plan 6 (M50–M55, repository health):** approved 2026-10-26. M50–M52 complete, merged fast-forward to `main` on 2026-10-26 (CI run 40337132995 green on `8297b51`, all 12 jobs); not yet released (planned as 0.5.3). IPC protocol **49**. M53 complete, merged fast-forward to `main` on 2026-10-26 (CI run 40347009648 green on `bc82ceb`, all 12 jobs): `editor.rs` 8,504 → 2,406 lines and `lib.rs` 6,298 → 1,560, code moves only, public API identical. M54 complete, merged fast-forward to `main` on 2026-10-26 (CI run 40351693489 green on `2b8cbcb`, all 12 jobs after GitHub's macOS runner shortage cancelled one and it was re-run): `App.tsx` 3,025 → 2,589 and `EditorViewport.tsx` 2,978 → 2,790 lines, 262 tests unchanged; the owner's smoke run passed (Export to PDF keeps writing the Markdown source, by the owner's choice). M55 complete, merged to `main` through pull request #11 on 2026-10-26 (fast-forward to `38e47bf`; all 14 checks green, including the new Signed-off commits and Documentation links jobs): docs archive, a 2 KB `WORK_STATE.md`, README 34.8 → 24.4 KB with `docs/INSTALL.md`, `CONTRIBUTING.md`, issue forms and a sign-off check; the owner's four decisions (vulnerability reporting on, README kept at 24 KB, merge by pull request, link check in CI) are recorded in `handover/M55_HANDOVER.md`. Released in Nulis 0.5.3 (2026-10-27, tag `v0.5.3` on `aebc3ba`; CI run 40360634929, release run 40365326411; notes: `release-notes/v0.5.3.md`; the cask pins the published `.dmg`). Details: the Plan 6 section below.
 - **Unplanned fix (2026-10-27):** secondary windows (Settings, Find and Replace, Help, Lines Containing, Print Preview) opened about 1.5 s late on every system: the page's ready signal waited for an animation frame, which a hidden web view never runs. Fixed in `667dea1` with a regression test (CI run 40419841547 green); checked by the owner on macOS, Windows and Linux. Released in Nulis 0.5.4 (tag `v0.5.4`; notes: `release-notes/v0.5.4.md`).
@@ -54,8 +54,8 @@ Plan: `IMPROVEMENT_PLAN_7.md`; decision: ADR-0027 in `DECISIONS.md`. The owner a
 
 | Milestone | State |
 | --- | --- |
-| M56 Read-only tree for plist and XML | Accepted, 2026-12-25, branch `feat/structure-tree-m56` (pull request open) |
-| M57 Plist editing | Waiting for approval |
+| M56 Read-only tree for plist and XML | Accepted, 2026-12-25, branch `feat/structure-tree-m56` (pull request #40, CI green) |
+| M57 Plist editing | Accepted by the owner after a manual check, 2026-12-25, branch `feat/plist-editing-m57` |
 | M58 XML editing | Planned |
 | M59 Binary plist, read-only Tree | Planned |
 
@@ -95,6 +95,36 @@ Plan: `IMPROVEMENT_PLAN_7.md`; decision: ADR-0027 in `DECISIONS.md`. The owner a
 - Open: Windows and Linux by hand, screen readers.
 
 Details: `handover/M56_HANDOVER.md`.
+
+### M57 — Plist editing
+
+**Scope (as delivered):**
+- `apply_splices` (`editor/splices.rs`): one undo step for several byte ranges, with bookmarks, navigation and the caret handled once; refusals change nothing. `replace_range` calls it.
+- `structure.edit` for property lists:
+  - key, value (Data as Base64 or hex), type change (asks before losing data), add, delete, duplicate, move;
+  - comments by plan §4.12; the neighbor's indentation and the document's line ending;
+  - checked by building the edited text's index before applying; Windows-1252 encoding respected;
+  - refused in the core for read-only documents, other kinds, a stale revision and while a macro records.
+- Row moves kept in the core and followed by `structure.resolve` with `fromRevision`, so every pane keeps its rows through edits, undo and redo. IPC 50 → 51.
+- Interface: `StructureCellEditor.tsx` (Enter, F2, Escape, Tab), the row menu's edit actions and keys, a confirmation dialog, and refusals in the status bar. Edits go through `upsertDocument`, so they are checkpointed.
+
+**Result (2026-12-25, macOS):**
+- `cargo fmt --all --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings`: clean.
+- `cargo test --workspace --locked`: 534 passed, 0 failed, 3 ignored (the measurements), after the rebase onto the M56 stale-tree fix and the owner's two M57 reviews.
+- `npm run lint` and `npm run typecheck`: clean.
+- Vitest: desktop 32 files, 355 tests; SDK 1 file, 2 tests.
+- Tree no longer jumps to the first row after an edit (owner's report on `107b367`): a page being read is shared with a second caller, and a refresh reads the new revision into a store of its own while the old rows stay on show, then switches once, keeping the top row in place on screen.
+- Second review fixes (`8f08ebf`): the cell editor works under StrictMode; keys are ignored while an input method composes; empty hex is empty Data; a value holding a lone CR is offered in Raw instead of the cell; a duplicated key follows the document's line ending.
+- Review fixes (owner's review of `d7d9360`): multi-line strings and keys keep their line breaks (textarea, Shift+Enter, line breaks written with the document's line ending and read as XML does, a lone CR as `&#13;`); the hex switch accepts only complete pairs; characters XML does not allow are refused in edits and reported by Validate, raw or as references; a refused value keeps the cell open with the reason; an unfinished edit is never saved by a re-read, scrolling or closing.
+- Carried from the M56 fix: reload then edit; edits prepared before a reload, encoding change or View As refused; row moves forgotten on all three; long values edited from their full text; confirming a value unchanged makes no edit, however it is written. See the M57 handover.
+- `frontend:build`: green, with Vite's existing chunk-size warning.
+- Link check: 0 broken links.
+- Tests: exact bytes, one undo and one redo for every kind of edit; 500 fixed-seed random edits that stay valid and undo to the original bytes; every refusal leaves text, revision, history and the unsaved mark alone; every comment position; Windows-1252 text before the value; two panes through add, delete, duplicate, move, undo and redo; a Tree edit checkpointed.
+- Measurement, release build: one edit on the 7.94 MiB plist, from the request to the updated row read again, takes 43–45 ms (all of it the edit). Peak footprint is 180.7–180.9 MB, against 96.1 MB without the edit. The IPC and rendering share is not measured.
+- Build for the manual check: `~/Desktop/Nulis.app` (0.6.0), signature verified.
+- Open: the owner's manual check; Windows and Linux; screen readers.
+
+Details: `handover/M57_HANDOVER.md`.
 
 ## Plan 6 (M50–M55) — repository health
 

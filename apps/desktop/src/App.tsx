@@ -1794,7 +1794,8 @@ export function App() {
         onShowInRaw={(byteOffset) => void showInRaw(document, byteOffset)}
         onUnavailable={(unavailable) => treeUnavailable(document, unavailable)}
         onPlace={(byteOffset) => { structurePlaces.current[document.documentId] = byteOffset; }}
-        onFindNext={(previous) => sendEditorAction(previous ? "findPrevious" : "findNext")} />;
+        onFindNext={(previous) => sendEditorAction(previous ? "findPrevious" : "findNext")}
+        onDocumentChange={upsertDocument} />;
     }
     return viewModes[document.documentId] === "hex"
       ? <HexViewport key={`${pane.id}-${macroRefreshVersion}-${documentEpochs[document.documentId] ?? 0}`} document={document} onDocumentChange={upsertDocument}

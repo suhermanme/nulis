@@ -56,9 +56,10 @@ mod recovery;
 mod replace_in_files;
 mod search;
 mod selections;
+mod splices;
 mod structure;
 pub use structure::{
-    StructureDetails, StructureFilterResult, StructureLocation, StructurePage,
+    StructureDetails, StructureEditResult, StructureFilterResult, StructureLocation, StructurePage,
     StructureResolveResult, StructureRowView, StructureState,
 };
 mod tools;
@@ -165,6 +166,8 @@ fn capitalize_words(text: &str) -> String {
 struct HistoryEntry {
     edits: Vec<(u64, u64, usize)>,
     changes: ChangeHistory,
+    /// How a Tree edit moved rows, and the content state it left.
+    structure: Option<structure::StructureStep>,
 }
 
 #[derive(Debug)]
@@ -196,6 +199,9 @@ struct EditorSession {
     bookmark_redo: VecDeque<HistoryEntry>,
     changes: ChangeTracker,
     navigation_index: SparseNavigationIndex,
+    /// Recent revision changes made by Tree edits and their undo and redo,
+    /// for finding expanded rows again exactly.
+    structure_moves: VecDeque<structure::StructureMove>,
 }
 
 #[derive(Debug)]
@@ -406,6 +412,7 @@ impl DocumentManager {
                     bookmark_redo: VecDeque::new(),
                     changes: ChangeTracker::default(),
                     navigation_index: SparseNavigationIndex::default(),
+                    structure_moves: VecDeque::new(),
                 },
             );
         Ok(summary)
@@ -590,6 +597,7 @@ impl DocumentManager {
             bookmark_redo: VecDeque::new(),
             changes: ChangeTracker::default(),
             navigation_index: SparseNavigationIndex::default(),
+            structure_moves: VecDeque::new(),
         };
         let summary = summary(&id, &session);
         self.sessions
@@ -1152,6 +1160,7 @@ impl DocumentManager {
         if session.encoding != encoding {
             // The same bytes now read as other text: requests made before are stale.
             session.document.advance_revision();
+            structure::forget_structure_moves(session);
         }
         session.encoding = encoding;
         session.rectangular_selection = None;
@@ -1303,6 +1312,8 @@ impl DocumentManager {
         let session = sessions
             .get_mut(document_id)
             .ok_or_else(|| EditorError::UnknownDocument(document_id.clone()))?;
+        let revision_before = session.document.table().revision();
+        let state_before = session.document.content_state();
         let changed = match direction {
             HistoryDirection::Undo => session.document.undo()?,
             HistoryDirection::Redo => session.document.redo()?,
@@ -1314,6 +1325,13 @@ impl DocumentManager {
                 HistoryDirection::Redo => session.bookmark_redo.pop_back(),
             };
             if let Some(mut entry) = entry {
+                structure::record_history_move(
+                    session,
+                    &entry,
+                    direction,
+                    revision_before,
+                    state_before,
+                );
                 match direction {
                     HistoryDirection::Undo => {
                         let inverse = inverse_bookmark_edits(&entry.edits)?;
@@ -1367,24 +1385,11 @@ fn replace_range(
     end_byte: u64,
     encoded: &[u8],
 ) -> Result<(), EditorError> {
-    if encoded.len() > MAX_EDIT_BYTES {
-        return Err(EditorError::EditTooLarge(encoded.len()));
-    }
-    session
-        .document
-        .replace(start_byte, end_byte - start_byte, encoded)?;
-    let inserted_len = u64::try_from(encoded.len()).map_err(|_| EditorError::OffsetOverflow)?;
-    let caret = start_byte
-        .checked_add(inserted_len)
-        .ok_or(EditorError::OffsetOverflow)?;
-    session.selections = vec![Selection::caret(caret)];
-    session.rectangular_selection = None;
-    let bookmark_edits = vec![(start_byte, end_byte, encoded.len())];
-    relocate_bookmarks(&mut session.bookmarks, &bookmark_edits)?;
-    record_bookmark_edit(session, bookmark_edits);
-    session.preferred_scalar_columns = vec![None];
-    session.navigation_index.reset();
-    Ok(())
+    splices::apply_splices(
+        session,
+        vec![splices::Splice::new(start_byte, end_byte, encoded.to_vec())],
+        splices::CaretAfter::EndOf(0),
+    )
 }
 
 fn insert_rectangular_text(
@@ -2395,6 +2400,31 @@ pub(super) mod decimal_u64 {
     {
         let value = String::deserialize(deserializer)?;
         value.parse().map_err(D::Error::custom)
+    }
+}
+
+/// An optional `u64` written as a decimal string.
+pub(super) mod decimal_u64_option {
+    use serde::{de::Error as _, Deserialize, Deserializer, Serializer};
+
+    #[allow(clippy::ref_option)] // Required by serde's `with` contract.
+    pub fn serialize<S>(value: &Option<u64>, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        match value {
+            Some(value) => serializer.serialize_str(&value.to_string()),
+            None => serializer.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Option::<String>::deserialize(deserializer)?
+            .map(|value| value.parse().map_err(D::Error::custom))
+            .transpose()
     }
 }
 

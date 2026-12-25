@@ -204,6 +204,14 @@ impl<'a> Walker<'a> {
 
 /// Whether a leaf element's text reads as its type.
 fn check_scalar(name: &str, content: &str, at: usize) -> Result<(), ToolError> {
+    match scalar_problem(name, content) {
+        None => Ok(()),
+        Some(message) => fail(message, at),
+    }
+}
+
+/// What is wrong with a leaf element's text for its type, if anything.
+pub(crate) fn scalar_problem(name: &str, content: &str) -> Option<String> {
     let value = content.trim();
     let ok = match name {
         "integer" => {
@@ -243,7 +251,7 @@ fn check_scalar(name: &str, content: &str, at: usize) -> Result<(), ToolError> {
         _ => true,
     };
     if ok {
-        return Ok(());
+        return None;
     }
     let expected = match name {
         "integer" => "a whole number, such as 42, -7, or 0x1F, that fits in 64 bits",
@@ -251,14 +259,11 @@ fn check_scalar(name: &str, content: &str, at: usize) -> Result<(), ToolError> {
         "date" => "a date such as 2026-10-20T09:14:02Z",
         _ => "Base64 text",
     };
-    fail(
-        format!("<{name}> must hold {expected}, not \"{value}\""),
-        at,
-    )
+    Some(format!("<{name}> must hold {expected}, not \"{value}\""))
 }
 
 /// `YYYY-MM-DDTHH:MM:SSZ`, the form property lists store.
-fn is_plist_date(value: &str) -> bool {
+pub(crate) fn is_plist_date(value: &str) -> bool {
     let bytes = value.as_bytes();
     if bytes.len() != 20
         || bytes[4] != b'-'

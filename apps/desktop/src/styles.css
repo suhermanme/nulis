@@ -666,6 +666,22 @@ kbd { padding: 2px 6px; border: 1px solid #373e48; border-radius: 4px; color: #b
 .structure-value.kind-boolean { color: var(--syntax-keyword); }
 .structure-value.kind-date, .structure-value.kind-data { color: var(--syntax-type); }
 .structure-value.kind-dictionary, .structure-value.kind-array, .structure-value.kind-element { color: var(--muted); }
+/* A cell editor: the row stays one line high; a taller editor (several
+   lines, a hint, a reason) lies over the rows below it, or above it near
+   the bottom of the tree. */
+.structure-row.editing { z-index: 3; }
+.structure-row.editing > span { overflow: visible; }
+.structure-cell-editing { position: relative; display: flex; flex: 1; flex-direction: column; align-self: flex-start; gap: 2px; min-width: 0; margin-top: 1px; }
+.structure-cell-editing.above { transform: translateY(calc(-100% + 22px)); }
+.structure-cell-field { display: flex; gap: 4px; min-width: 0; }
+.structure-cell-editor { flex: 1; width: 100%; min-width: 0; height: 21px; padding: 0 5px; border: 1px solid var(--focus); border-radius: 3px; color: var(--ui-text); background: var(--input-bg); font: inherit; }
+textarea.structure-cell-editor { height: auto; min-height: 21px; max-height: calc(8 * 19px + 4px); padding: 0 5px; overflow: auto; line-height: 19px; white-space: pre; resize: none; box-shadow: 0 4px 12px color-mix(in srgb, var(--editor-bg) 60%, transparent); }
+.structure-cell-editor[aria-invalid="true"] { border-color: var(--danger); }
+.structure-cell-editor:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
+.structure-cell-format { align-self: flex-start; height: 21px; padding: 0 6px; border: 1px solid var(--input-border); border-radius: 3px; color: var(--ui-text); background: var(--input-bg); font-size: 11px; }
+.structure-cell-hint, .structure-cell-problem { padding: 1px 6px; border-radius: 3px; background: var(--input-bg); font-size: 11px; line-height: 16px; white-space: normal; }
+.structure-cell-hint { align-self: flex-start; color: var(--muted); }
+.structure-cell-problem { border: 1px solid var(--danger); color: var(--ui-text); }
 .structure-value.kind-comment, .structure-value.kind-instruction, .structure-value.kind-doctype { color: var(--syntax-comment); }
 .structure-unavailable { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 18px; color: var(--ui-text); }
 .structure-unavailable p { margin: 0; }

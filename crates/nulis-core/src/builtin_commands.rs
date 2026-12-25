@@ -1759,6 +1759,9 @@ const MAX_RESOLVE_PATHS: usize = 4_096;
 struct StructureResolveArguments {
     #[serde(with = "crate::editor::decimal_u64")]
     expected_revision: u64,
+    /// The revision the paths were written at; Tree edits since then move them exactly.
+    #[serde(default, with = "crate::editor::decimal_u64_option")]
+    from_revision: Option<u64>,
     paths: Vec<Vec<crate::structure::PathStep>>,
 }
 
@@ -1873,7 +1876,42 @@ fn register_structure_lookup_commands(
                     return Err(CommandError::Failed("too many rows to find again".into()));
                 }
                 let result = manager
-                    .structure_resolve(&document_id, arguments.expected_revision, &arguments.paths)
+                    .structure_resolve(
+                        &document_id,
+                        arguments.expected_revision,
+                        arguments.from_revision,
+                        &arguments.paths,
+                    )
+                    .map_err(|error| editor_command_error(&error))?;
+                serde_json::to_value(result).map_err(|error| serialization_command_error(&error))
+            },
+        )
+        .expect("built-in command is unique");
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StructureEditArguments {
+    #[serde(with = "crate::editor::decimal_u64")]
+    expected_revision: u64,
+    edit: crate::structure::edit::StructureEdit,
+}
+
+/// Tree edits of a property list, each one undo step (Plan 7, M57).
+fn register_structure_edit_command(
+    commands: &mut CommandRegistry,
+    documents: &Arc<DocumentManager>,
+) {
+    let manager = Arc::clone(documents);
+    commands
+        .register(
+            CommandDescriptor::new("structure.edit", "Edit in Tree View", "Editor")
+                .expect("built-in command ID is valid"),
+            move |context, arguments| {
+                let document_id = context_document(&context)?;
+                let arguments: StructureEditArguments = parse_arguments(arguments)?;
+                let result = manager
+                    .structure_edit(&document_id, arguments.expected_revision, &arguments.edit)
                     .map_err(|error| editor_command_error(&error))?;
                 serde_json::to_value(result).map_err(|error| serialization_command_error(&error))
             },
@@ -1976,6 +2014,7 @@ fn register_text_transfer_commands(
     register_completion_commands(commands, documents);
     register_structure_commands(commands, documents);
     register_structure_lookup_commands(commands, documents);
+    register_structure_edit_command(commands, documents);
     register_language_server_commands(commands, documents);
 
     for (id, title, tab) in [

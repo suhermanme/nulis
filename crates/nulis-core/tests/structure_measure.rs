@@ -13,8 +13,19 @@
 //! NULIS_MEASURE=plist /usr/bin/time -l target/release/deps/structure_measure-* \
 //!     --ignored --nocapture
 //! ```
+//!
+//! `one_tree_edit_time_and_memory` (Plan 7, M57) times one Tree edit of
+//! that property list, from the request Enter sends to the edited row read
+//! again: the edit, the new revision's state, expanded rows found again,
+//! the row located and its page read. `NULIS_MEASURE_EDIT=0` does all but
+//! the edit, for the peak without it:
+//!
+//! ```text
+//! /usr/bin/time -l target/release/deps/structure_measure-* \
+//!     one_tree_edit --ignored --nocapture
+//! ```
 
-use nulis_core::DocumentManager;
+use nulis_core::{DocumentManager, PathStep, StructureEdit};
 use std::fmt::Write as _;
 use std::process::Command;
 use std::time::Instant;
@@ -141,4 +152,120 @@ fn opening_tree_time_and_memory() {
         keep("rows.xml", &text);
         measure("near row limit", "rows.xml", &text, build);
     }
+}
+
+#[test]
+#[ignore = "measurement; run on demand with --release"]
+#[allow(clippy::too_many_lines)] // One timed sequence, read top to bottom.
+fn one_tree_edit_time_and_memory() {
+    let edit = std::env::var("NULIS_MEASURE_EDIT").map_or(true, |value| value != "0");
+    let text = plist();
+    let root = tempfile::tempdir().expect("root");
+    let path = root.path().join("big.plist");
+    std::fs::write(&path, &text).expect("write");
+    let manager = DocumentManager::new(root.path().join("sessions"));
+    let document = manager.open_file(&path).expect("open");
+    let id = &document.document_id;
+    // Tree is open: the top array is expanded, and an item in the middle is expanded and selected.
+    let state = manager.structure_state(id).expect("state");
+    assert!(state.available);
+    let top = manager
+        .structure_children(id, state.revision, None, 0, 1)
+        .expect("top")
+        .rows[0]
+        .clone();
+    let items = top.row.child_count;
+    let middle = items / 2;
+    let item = manager
+        .structure_children(id, state.revision, Some(top.row.id), middle as usize, 1)
+        .expect("item")
+        .rows[0]
+        .clone();
+    let fields = manager
+        .structure_children(id, state.revision, Some(item.row.id), 0, 10)
+        .expect("fields");
+    let count = fields
+        .rows
+        .iter()
+        .find(|row| row.row.key.as_deref() == Some("Count"))
+        .expect("Count")
+        .clone();
+    let expanded = vec![
+        vec![PathStep {
+            index: 0,
+            key: None,
+            name: None,
+            siblings: 1,
+        }],
+        vec![
+            PathStep {
+                index: 0,
+                key: None,
+                name: None,
+                siblings: 1,
+            },
+            PathStep {
+                index: middle,
+                key: None,
+                name: None,
+                siblings: items,
+            },
+        ],
+    ];
+    let before = resident_kib();
+    let started = Instant::now();
+    let (revision, select) = if edit {
+        let result = manager
+            .structure_edit(
+                id,
+                state.revision,
+                &StructureEdit::SetValue {
+                    row: count.row.id,
+                    value: "42".into(),
+                    format: nulis_core::DataFormat::default(),
+                },
+            )
+            .expect("edit");
+        (
+            result.document.expect("changed").revision,
+            result.select_byte.expect("select"),
+        )
+    } else {
+        (state.revision, count.start_byte)
+    };
+    let edited = started.elapsed();
+    let next = manager.structure_state(id).expect("state after");
+    assert_eq!(next.revision, revision);
+    let found = manager
+        .structure_resolve(id, revision, Some(state.revision), &expanded)
+        .expect("resolve");
+    assert!(
+        found.rows.iter().all(Option::is_some),
+        "the expanded rows are found again"
+    );
+    let located = manager
+        .structure_locate(id, revision, select)
+        .expect("locate");
+    let row = located.ancestry.last().expect("row").clone();
+    let parent = located.ancestry[located.ancestry.len() - 2].row.id;
+    let page = manager
+        .structure_children(id, revision, Some(parent), 0, 500)
+        .expect("page");
+    let total = started.elapsed();
+    let after = resident_kib();
+    assert!(page.rows.iter().any(|shown| shown.row.id == row.row.id));
+    if edit {
+        assert_eq!(row.row.value.as_deref(), Some("42"));
+    }
+    #[allow(clippy::cast_precision_loss)] // A size for a report.
+    let mib = text.len() as f64 / (1024.0 * 1024.0);
+    println!(
+        "edit{}: {mib:.2} MiB, {} rows, edit {:.0} ms, edit to updated row {:.0} ms, resident {} -> {} KiB",
+        if edit { "" } else { " skipped" },
+        next.row_count,
+        edited.as_secs_f64() * 1000.0,
+        total.as_secs_f64() * 1000.0,
+        before,
+        after,
+    );
 }

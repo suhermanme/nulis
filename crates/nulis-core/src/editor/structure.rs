@@ -26,10 +26,10 @@ pub(super) struct CachedStructure {
 /// kind change also starts a new revision, but the cache checks all three
 /// so it can never answer from a tree read another way.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct Identity {
-    revision: u64,
-    kind: StructureKind,
-    encoding: TextEncoding,
+pub(super) struct Identity {
+    pub(super) revision: u64,
+    pub(super) kind: StructureKind,
+    pub(super) encoding: TextEncoding,
 }
 
 #[derive(Debug)]
@@ -221,7 +221,7 @@ impl Built {
 }
 
 /// The kind of tree the document shows now, if any.
-fn session_kind(session: &super::EditorSession) -> Option<StructureKind> {
+pub(super) fn session_kind(session: &super::EditorSession) -> Option<StructureKind> {
     if binary_format(session).is_some() {
         return None;
     }
@@ -239,6 +239,16 @@ impl DocumentManager {
         document_id: &DocumentId,
         expected: Option<u64>,
     ) -> Result<(u64, String, Arc<Built>), EditorError> {
+        self.structure_identified(document_id, expected)
+            .map(|(identity, kind, built)| (identity.revision, kind, built))
+    }
+
+    /// The tree at the current revision, with what it was built from.
+    fn structure_identified(
+        &self,
+        document_id: &DocumentId,
+        expected: Option<u64>,
+    ) -> Result<(Identity, String, Arc<Built>), EditorError> {
         let (identity, kind_name, bytes) = {
             let sessions = self
                 .sessions
@@ -266,7 +276,7 @@ impl DocumentManager {
                 encoding: session.encoding,
             };
             if let Some(built) = self.cached_structure(document_id, identity) {
-                return Ok((identity.revision, kind_name, built));
+                return Ok((identity, kind_name, built));
             }
             let bytes = if table.len() > MAX_TOOL_BYTES {
                 None
@@ -316,7 +326,7 @@ impl DocumentManager {
             );
         }
         drop(sessions);
-        Ok((identity.revision, kind_name, built))
+        Ok((identity, kind_name, built))
     }
 
     fn cached_structure(&self, document_id: &DocumentId, identity: Identity) -> Option<Arc<Built>> {
@@ -449,17 +459,29 @@ impl DocumentManager {
         &self,
         document_id: &DocumentId,
         expected_revision: u64,
+        from_revision: Option<u64>,
         paths: &[Vec<PathStep>],
     ) -> Result<StructureResolveResult, EditorError> {
         let (revision, _, built) = self.structure(document_id, Some(expected_revision))?;
         let index = built.index()?;
+        // Tree edits since `from_revision` say exactly where rows went.
+        let moves = match from_revision {
+            Some(from) => self.structure_moves_between(document_id, from, revision)?,
+            None => None,
+        };
         Ok(StructureResolveResult {
             revision,
             rows: paths
                 .iter()
                 .map(|path| {
+                    let mut path = path.clone();
+                    if let Some(moves) = &moves {
+                        if !moves.iter().all(|remap| remap.apply(&mut path)) {
+                            return None;
+                        }
+                    }
                     index
-                        .resolve(path)
+                        .resolve(&path)
                         .and_then(|id| index.row_by_id(id))
                         .map(|row| built.view(row))
                 })
@@ -508,6 +530,10 @@ impl DocumentManager {
             .map(StructureIndex::table_bytes)
     }
 }
+
+mod edit;
+pub use edit::StructureEditResult;
+pub(super) use edit::{forget_structure_moves, record_history_move, StructureMove, StructureStep};
 
 #[cfg(test)]
 mod tests;

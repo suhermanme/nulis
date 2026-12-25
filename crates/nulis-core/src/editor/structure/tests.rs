@@ -210,7 +210,7 @@ fn rows_are_found_again_by_path_after_an_edit_above_them() {
         .insert_text(&id, state.revision, "<key>New</key><true/>", false)
         .expect("edit");
     let found = manager
-        .structure_resolve(&id, edited.revision, &[path])
+        .structure_resolve(&id, edited.revision, None, &[path])
         .expect("resolve");
     let row = found.rows[0].as_ref().expect("List again");
     assert_eq!(row.row.key.as_deref(), Some("List"));

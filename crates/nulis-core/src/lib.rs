@@ -73,8 +73,8 @@ pub use editor::{
     PRINT_WINDOW_BYTES,
 };
 pub use editor::{
-    StructureCapability, StructureDetails, StructureFilterResult, StructureLocation, StructurePage,
-    StructureResolveResult, StructureRowView, StructureState,
+    StructureCapability, StructureDetails, StructureEditResult, StructureFilterResult,
+    StructureLocation, StructurePage, StructureResolveResult, StructureRowView, StructureState,
 };
 pub use line_changes::{LineChange, LineChangeStatus};
 pub use nulis_automation::{
@@ -111,6 +111,7 @@ pub use nulis_theme::{Theme, ThemeKind, ThemeRecord, THEME_SCHEMA_VERSION, THEME
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::sync::{Arc, Mutex};
+pub use structure::edit::{DataFormat, Direction, PlistType, StructureEdit};
 pub use structure::{PathStep, RowKind, StructureRow};
 
 use nulis_automation::{
@@ -118,7 +119,7 @@ use nulis_automation::{
     CURRENT_REVISION_ARGUMENT,
 };
 
-pub const IPC_PROTOCOL_VERSION: u32 = 50;
+pub const IPC_PROTOCOL_VERSION: u32 = 51;
 pub const PRODUCT_NAME: &str = "Nulis";
 pub const APPLICATION_ID: &str = "com.nulis.editor";
 const MAX_SCRIPT_MESSAGES: usize = 100;
@@ -512,6 +513,9 @@ impl NulisCore {
         if self.plugin_for_command(id)?.is_some() {
             return self.execute_plugin_contribution(id, arguments);
         }
+        if id == "structure.edit" {
+            self.refuse_while_recording()?;
+        }
         let recorded_arguments = if is_recordable_command(id) {
             let automation = self
                 .automation
@@ -536,6 +540,22 @@ impl NulisCore {
             }
         }
         result
+    }
+
+    /// Tree edits are not recordable: refusing them while a macro records
+    /// keeps a recording from silently missing a change (plan §4.11).
+    fn refuse_while_recording(&self) -> Result<(), CommandError> {
+        let automation = self
+            .automation
+            .lock()
+            .map_err(|_| CommandError::Unavailable("automation state".into()))?;
+        if automation.recorder.is_recording() {
+            return Err(CommandError::Failed(
+                "Tree edits can't be recorded in a macro; switch to Raw to record this change"
+                    .into(),
+            ));
+        }
+        Ok(())
     }
 
     /// `settings.state` reports `settings.json` and any problems with it;
