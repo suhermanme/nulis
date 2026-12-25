@@ -13,6 +13,7 @@ Priority order is data integrity, architectural correctness, bounded-memory larg
 - Developers editing source trees, comparing files, using terminals, and automating repeatable work.
 - Operators inspecting multi-gigabyte logs with streaming search.
 - Data and firmware users editing binary files and fixed-width records.
+- Developers reading and editing property lists and XML as a tree of values, with the text kept byte for byte apart from what they change, and reading binary property lists safely.
 - Power users using multiple selections, rectangular operations, themes, commands, and plugins.
 
 ## Non-negotiable requirements

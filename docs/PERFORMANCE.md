@@ -51,3 +51,24 @@ Recovery checkpoints serialize source ranges and sync inserted bytes without rea
 ## M16 line change indicator gate
 
 `nulis-benchmarks probe-line-changes` opens a fixture through the editor core, applies five edits spread across the file, and reads the first viewport, a deep viewport, and the document map with markers attached. On 2026-10-13, on macOS 26.7 x86-64 against a warm-cache sparse 10 GiB source, opening took 287 µs, the five edits 283 µs, the first viewport 274 µs, a viewport at 8 GiB 212 µs, and the map 5,322 µs; the map carried exactly five ticks and peak resident set size was 10,489,856 bytes (about 10 MiB). Marker state is a range list capped at 4,096 entries, so it grows with the number of separate edits, not with file length or line count. The figure is a sparse-fixture architecture check, not a cross-machine target; hosted Linux/Windows runs remain pending. Addressing a deep viewport by line number still counts line endings from the nearest sparse checkpoint and is outside this gate.
+
+## Tree view gate (M56–M59, Nulis 0.7.0)
+
+Tree builds its index only when a Tree is shown, from one revision, with the sessions lock released while it parses; one index per document is kept and dropped on close. Every document Tree reads is at most 8 MiB, 1,000,000 rows and 1,000 levels. Rows are paged to the interface, so the first page does not depend on the file's size. Measured on 2026-12-25 on the development Mac, release builds, with the ignored tests in `crates/nulis-core/tests/structure_measure.rs`; peak memory is from `/usr/bin/time -l`. The figures are the core's share only: IPC and rendering are not timed.
+
+Opening Tree (`opening_tree_time_and_memory`; `NULIS_MEASURE` picks the case):
+
+| File | Rows | Build | First page | Filter over every row | Peak memory |
+| --- | --- | --- | --- | --- | --- |
+| XML property list, 7.94 MiB | 265,532 | 42–43 ms | 0.01 ms | 17 ms | 14.1 → 97.7 MB (resident) |
+| XML, 7.94 MiB | 553,742 | 38–39 ms | 0.01 ms | 38 ms | 14.8 → 113.3 MB (resident) |
+| XML near the row limit, 3.77 MiB | 989,001 | 22–24 ms | 0.01 ms | 34 ms | 10.4 → 120.6 MB (resident) |
+| Binary property list, 7.94 MiB | 648,250 | 40–42 ms | under 0.01 ms | 29–30 ms | 14.8 → 74.6–77.1 MB (footprint) |
+| Binary property list of long UTF-16 strings, 7.81 MiB | 65 | 9 ms | under 0.01 ms | 1 ms | 13.9 → 28.0 MB (footprint) |
+| Binary property list of shared objects, 8,063 bytes | 999,001 | 28–52 ms | under 0.01 ms | 31–35 ms | 68.5 MB (footprint) |
+
+One Tree edit, from the request to the updated row read again (`one_tree_edit_time_and_memory`, `one_xml_edit_time_and_memory`): changing a value in the 7.94 MiB property list takes 43–45 ms with a peak footprint of about 181 MB; changing an element's text in the 7.94 MiB XML file takes 40–42 ms with about 196 MB. Nearly all of the time is building and checking the index of the edited text; the reads after it take under 1 ms.
+
+Validate and Beautify on the same 7.94 MiB samples (measured for 0.7.0): the property list validates in 44–63 ms and beautifies in 79–84 ms; the XML file in 24–25 ms and 35–36 ms. Before `e5bb7ef` the XML tokenizer searched to the end of the document from every text run and comment, so an 8 MiB property list took several minutes.
+
+A binary property list whose shared objects would expand past 1,000,000 rows is refused as soon as row 1,000,001 is counted; the unit test that expands 16^10 rows from 11 objects finishes well within its 10-second bound.

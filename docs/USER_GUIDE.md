@@ -18,8 +18,8 @@ From top to bottom, the window has these parts.
 | Main toolbar | Icon buttons with a caption under each: New, Open, Save, Close, Undo, Redo, Split Right, Split Down, Files, Automation, Plugins, and Settings. Validate, Beautify, and Minify appear here while a document that has them is focused (JSON, XML, YAML, property lists). What does not fit moves into the **More** control: its menu names each action that left, with its shortcut, and ends with **Customize Toolbar…**, which opens Settings on the toolbar editor. The last controls to leave are the file buttons and **Settings**. |
 | Side bar | File View. Show or hide it with the **Files** button in the toolbar, or View ▸ Files Panel. Drag its edge to resize it. |
 | Tab strip | One tab per open file or workspace, the **+** button for a new tab, and on the right the buttons for split view, document comparison, folder comparison, the terminal, and the hexadecimal editor. |
-| Editor toolbar | Tools for the focused document: find, Go To, bookmarks, Transform, encoding, View As, word wrap, column editing, folding, line change indicators, the document map, the **EDIT** / **READ ONLY** mode button, and the insert/overwrite indicator. |
-| Editor | The text (or hexadecimal) view, with line numbers and the change-indicator lane in the gutter. |
+| Editor toolbar | Tools for the focused document: the **Tree \| Raw** switch for property lists and XML, find, Go To, bookmarks, Transform, encoding, View As, word wrap, column editing, folding, line change indicators, the document map, the **EDIT** / **READ ONLY** mode button, and the insert/overwrite indicator. |
+| Editor | The text (or hexadecimal) view, with line numbers and the change-indicator lane in the gutter. A property list or XML document can also be shown as rows: see [Tree view](#tree-view-for-property-lists-and-xml-text-and-binary). |
 | Status bar | Messages about the last action on the left. On the right: the **EDIT** / **READ ONLY** mode indicator, the caret's line and column and the code point after it, the document's size and counts, the zoom when it is not 100%, the version, the encoding, and the line endings. See *The status bar* below. |
 
 Every icon button has a tooltip that names its action and its shortcut. Where the word under an icon is shorter than the action itself, the tooltip gives both, such as **Compare Documents — Compare**.
@@ -124,7 +124,7 @@ Nulis is built to open files larger than memory, tens of gigabytes included.
 - The editor reads a large file one stretch at a time, and loads the next or previous stretch as you scroll near it, so a file of any size scrolls as one continuous page. The document map on the right jumps anywhere in the file. (The hex view still pages with its **Previous bytes** and **Next bytes** buttons.)
 - Find and Replace All read the file in small pieces. **Count All** counts every match in the whole file, with progress and a **Cancel** button.
 
-A few features that need the whole document at once — the JSON, XML, YAML, and plist tools, for example — have size limits and tell you when a file is too large for them.
+A few features need the whole document at once and have size limits; they tell you when a file is too large for them. The JSON, XML, YAML, and plist tools and the [Tree view](#tree-view-for-property-lists-and-xml-text-and-binary) handle documents up to 8 MiB; a larger property list or XML file opens as text, and a larger binary property list in the hexadecimal editor.
 
 ### Printing and PDF
 
@@ -558,15 +558,17 @@ Details worth knowing:
 - **plist** validation checks that the file is well-formed XML and a correct property list: one value inside `<plist>`, a `<key>` before every value in a `<dict>` and no key twice, only property-list elements, and values that read as their type: whole numbers in `<integer>` (up to 64 bits, `0x` hex allowed), numbers in `<real>`, dates such as `2026-10-20T09:14:02Z` in `<date>`, Base64 in `<data>`, and empty `<true/>` and `<false/>`. plist Beautify is the XML one. Binary property lists (`bplist00`) are not text and are not checked.
 - The tools work on documents up to 8 MiB.
 
-### Tree view for property lists and XML
+### Tree view for property lists and XML, text and binary
 
-A property list (`.plist`) or XML document can also be shown as a **Tree**: one row per value, element, or attribute. Switch with **Tree | Raw** at the left of the editor toolbar, or choose **View ▸ Tree View** (*Switch Between Tree and Raw* in the command palette). A property list opens in Tree and XML opens in Raw; whichever you pick for a file is remembered for it in the session. A property list can be edited in Tree (see [Editing a property list in Tree](#editing-a-property-list-in-tree)); in XML, Tree edits attribute values and element text (see [Editing XML in Tree](#editing-xml-in-tree)), and everything else is edited in Raw.
+A property list or an XML document can be shown as a **Tree**: one row per value, element, or attribute, instead of text.
 
-| Kind | Rows |
-| --- | --- |
-| Property list | **Key**, **Type**, and **Value** for every value. Array items show their position (`0`, `1`, …); dictionaries and arrays show how many items they hold. |
-| Binary property list | As a property list, read-only. It also shows **UID** rows (the object references `NSKeyedArchiver` writes) and **Null** rows. |
-| XML | Elements, with their attributes (`@lang`) and simple text as children. Names keep their namespace prefixes as written. Comments, CDATA sections, processing instructions, and the DOCTYPE are rows of their own. An element that mixes text and child elements is shown read-only. Text is shown without the spaces and line breaks around it, unless `xml:space="preserve"` applies; an attribute value is shown as an XML parser reads it, with each tab or line break written in it shown as a space. |
+| Document | Opens in | The other view | What Tree edits |
+| --- | --- | --- | --- |
+| Property list (`.plist`, XML) | Tree | Raw (the text) | Keys, values and types; add, duplicate, move, delete. See [Editing a property list in Tree](#editing-a-property-list-in-tree). |
+| XML | Raw | Tree | Attribute values and the text of elements that hold only text. See [Editing XML in Tree](#editing-xml-in-tree). |
+| Binary property list (`bplist00`) | Tree | Hex (the bytes) | Nothing: it is read-only. See [Binary property lists](#binary-property-lists). |
+
+Switch with **Tree | Raw** (or **Tree | Hex**) at the left of the editor toolbar, or with **View ▸ Tree View** (*Switch Between Tree and Raw* in the command palette). Whichever you pick for a file is remembered for it in the session. In every kind, a Tree edit rewrites only the text it must, and each edit is one step of **Undo**.
 
 | Action | How |
 | --- | --- |
@@ -574,16 +576,23 @@ A property list (`.plist`) or XML document can also be shown as a **Tree**: one 
 | Expand or collapse | **→** expands a row or moves to its first child; **←** collapses it or moves to its parent. Double-click or click the arrow also works. |
 | Find rows | Type in **Filter keys and values**. Every row is searched, not only the expanded ones; matching rows are listed with the rows above them, up to 2,000 matches. **Enter** shows the selected match in the full tree; **Escape** clears the filter. |
 | Copy | Right-click a row (or **Shift F10**) for **Copy Value** and **Copy Path**. A path is a JSON Pointer for a property list (`/CFBundleIcons/0`) and an XPath for XML (`/page/title[2]/@lang`). **Ctrl/⌘ C** copies the value. |
-| See the text | **Show in Raw** in the row menu or the Tree toolbar puts the caret at the row in the text. |
+| See the text | **Show in Raw** (**Show in Hex** for a binary property list) in the row menu or the Tree toolbar puts the caret at the row. |
+
+| Kind | Rows |
+| --- | --- |
+| Property list | **Key**, **Type**, and **Value** for every value. Array items show their position (`0`, `1`, …); dictionaries and arrays show how many items they hold. |
+| Binary property list | As a property list, read-only, plus **UID** rows (the object references `NSKeyedArchiver` writes) and **Null** rows. |
+| XML | Elements, with their attributes (`@lang`) and simple text as children. Names keep their namespace prefixes as written. Comments, CDATA sections, processing instructions, and the DOCTYPE are rows of their own. An element that mixes text and child elements is shown read-only. Text is shown without the spaces and line breaks around it, unless `xml:space="preserve"` applies. An attribute value is shown as an XML parser reads it: each tab or line break written in it shows as a space. |
 
 #### Editing a property list in Tree
 
 | Action | How |
 | --- | --- |
-| Edit a value | **Enter**, or double-click the Value cell. **Enter** saves. In a string or a key, **Shift Enter** starts a new line; the hint under the cell says so. Text with several lines opens in a taller box over the rows below (above them near the bottom of the tree), up to eight lines, then scrolls. A Boolean offers true or false. A Date is written like `2026-12-25T09:30:00Z`. Data is Base64; the **Base64** button beside it switches to hex pairs (`48 69`) and back. Hex goes back to Base64 only when it is complete pairs of digits 0–9 and A–F (spaces and a leading `0x` are fine); otherwise the text stays as you typed it and the cell says why. |
+| Edit a value | **Enter**, or double-click the Value cell. **Enter** saves. |
+| New line in a string or key | **Shift Enter**; the hint under the cell says so. Text with several lines opens in a taller box over the rows below (above them near the bottom of the tree), up to eight lines, then scrolls. |
 | Rename a key | **F2**, or double-click the Key cell. A key already used in the same dictionary is refused. |
 | Change a type | Double-click the Type cell, or **Change Type…** in the row menu. A value that fits the new type is kept (`12` from String to Integer). Otherwise Nulis asks before writing the new type's default value, or before dropping a dictionary's or array's items. |
-| Move between cells | **Tab** and **Shift Tab** save the cell and open the next or previous one in the row. **Escape** cancels without changing anything. Clicking elsewhere saves the cell too. |
+| Move between cells | **Tab** and **Shift Tab** save the cell and open the next or previous one in the row. **Escape** cancels. Clicking elsewhere saves the cell too. |
 | Add | **Ctrl/⌘ Enter** adds an item after the selected row; **Ctrl/⌘ Shift Enter** (or Ctrl/⌘ Enter on the top value) adds one inside a dictionary or array, at the end. A new item is an empty string, with a unique key in a dictionary; its key or value opens for typing. |
 | Duplicate | **Ctrl/⌘ D**. A dictionary entry's copy is named "… copy". |
 | Move | **Alt/⌥ ↑** and **Alt/⌥ ↓** swap the row with the one above or below. A key always moves with its value. |
@@ -591,34 +600,50 @@ A property list (`.plist`) or XML document can also be shown as a **Tree**: one 
 
 Every action is also in the row menu (right-click or **Shift F10**). Each one is a single change to the text and one step of **Undo**; **Redo** puts it back.
 
-Tree changes only the text it must. Editing a value rewrites that value's element; adding or duplicating inserts a line that copies its neighbor's indentation and the file's line ending (CRLF stays CRLF). Everything else keeps its bytes: the encoding and byte order mark, the DOCTYPE, spacing, and comments. Comments go with the row they belong to:
+Values by type:
+
+- **Boolean:** true or false.
+- **Date:** written like `2026-12-25T09:30:00Z`.
+- **Data:** Base64. The **Base64** button beside it switches to hex pairs (`48 69`) and back. Hex goes back to Base64 only when it is complete pairs of digits 0–9 and A–F (spaces and a leading `0x` are fine); otherwise the text stays as you typed it and the cell says why.
+- **Integer:** a whole number that fits in 64 bits. **Real:** a number.
+
+**What stays as it was.** Editing a value rewrites that value's element. Adding or duplicating inserts a line that copies its neighbor's indentation and the file's line ending (CRLF stays CRLF). Everything else keeps its bytes: the encoding and byte order mark, the DOCTYPE, spacing, and comments. Comments go with the row they belong to:
 
 - A comment between a key and its value, or after the value on the same line, belongs to that row.
 - A comment directly above a row, with no blank line between them, belongs to that row: it moves and is deleted with it.
 - A comment with a blank line below it is a section comment and stays where it is.
 - A comment before a closing `</dict>` or `</array>` stays with that dictionary or array.
 
-Before anything changes, Nulis checks that the result is still a valid property list, and that the value is valid for its type: a whole number that fits in 64 bits, a real number, a date, Base64 or hex. If the check fails, or the document changed since the row was read, nothing changes: not the text, the undo history, or the unsaved mark. The cell stays open with what you typed and the reason under it, so you can correct it and press **Enter** again, or press **Escape** to cancel. If you clicked elsewhere, the cell stays open with the reason (it does not take the focus back) until you return to it. A character the file's encoding cannot store (Windows-1252, for example) is refused the same way, and so is a character XML does not allow, such as the control characters that terminal output can carry (U+0000–U+001F other than tab, line feed and carriage return, and U+FFFE and U+FFFF); the reason names the character.
+**What is refused.** Before anything changes, Nulis checks that the result is still a valid property list and that the value is valid for its type. If the check fails, or the document changed since the row was read, nothing changes: not the text, the undo history, or the unsaved mark. The cell stays open with what you typed and the reason under it: correct it and press **Enter** again, or press **Escape**. If you clicked elsewhere, the cell keeps the reason (without taking the focus back) until you return to it. Also refused, with the character named:
 
-Confirming a cell without changing it changes nothing, however the value is written in the file. Line breaks inside a key or value are written with the file's own line ending (CRLF in a CRLF file); XML reads every line ending back as a line feed, so this is the same text. A carriage return on its own (written `&#13;` in the file) cannot be kept by the cell, because a text box turns it into a line break. Such a key or value is not opened in the cell; Nulis offers **Show in Raw** instead, so it is never changed without your knowing.
+- a character the file's encoding cannot store (Windows-1252, for example);
+- a character XML does not allow, such as the control characters that terminal output can carry: U+0000–U+001F other than tab, line feed and carriage return, and U+FFFE and U+FFFF.
 
-An unfinished edit is never saved by accident. While you type, the row stays open even if you scroll it out of view. If the document changes in another pane, Tree reads it again, closes the cell without saving, and the status bar says so.
+**Line breaks.** Confirming a cell without changing it changes nothing, however the value is written in the file. Line breaks inside a key or value are written with the file's own line ending; XML reads every line ending back as a line feed, so this is the same text. A carriage return on its own (written `&#13;`) cannot be kept by the cell, because a text box turns it into a line break, so such a key or value is not opened in the cell: Nulis offers **Show in Raw** instead.
 
-Other panes showing the same document keep their rows expanded and selected, and so does Undo or Redo. In Read-Only mode the document cannot be edited in Tree either. Tree edits can't be recorded in a macro: while a macro records, they are refused, so switch to Raw to record the change.
+**Other panes, Undo and macros.**
+
+- An unfinished edit is never saved by accident. While you type, the row stays open even if you scroll it out of view. If the document changes in another pane, Tree reads it again, closes the cell without saving, and the status bar says so.
+- Other panes showing the same document keep their rows expanded and selected, and so does Undo or Redo.
+- In Read-Only mode the document cannot be edited in Tree either.
+- Tree edits can't be recorded in a macro: while a macro records, they are refused. Switch to Raw to record the change.
 
 #### Editing XML in Tree
 
-In XML, Tree edits two things: an **attribute's value**, and the **text of an element that holds nothing but text**. Select the row and press **Enter**, or double-click its Value cell; **Edit Value** is also in the row's menu. The cell works as it does for a property list: **Enter** saves, **Shift Enter** starts a new line, **Escape** cancels, and a value Nulis refuses stays in the cell with the reason under it. Adding, deleting, renaming and moving elements and attributes are done in Raw.
+| Action | How |
+| --- | --- |
+| Edit an attribute's value or an element's text | **Enter**, or double-click the Value cell; **Edit Value** in the row menu. **Enter** saves, **Shift Enter** starts a new line, **Escape** cancels. |
+| Anything else | Add, delete, rename and move elements and attributes in Raw. |
 
-Only the characters you change are rewritten; the rest of the file stays byte for byte.
+Only the characters you change are rewritten; the rest of the file stays byte for byte. A value Nulis refuses stays in the cell with the reason under it, as for a property list.
 
-- **Attributes** keep their quote character. Only what the value needs is escaped: `&` and `<`, and the quote character itself (`"` as `&quot;` in double quotes, `'` as `&apos;` in single quotes). A tab or line break you type is written as `&#9;` or `&#10;`, because XML would otherwise read it as a space. A tab or line break already written in the value stays as it is unless you change it, and so does a reference such as `&#x41;`.
-- **Text** keeps the spaces and line breaks around it. Rows show text trimmed, and editing changes only the text itself, so the indentation and line breaks before and after it stay. With `xml:space="preserve"` the row shows every space, and you edit them all. A line break you type is written with the file's own line ending; `&` and `<` are escaped, and `>` only where it would follow `]]`, even when the `]]` is made by joining characters already there.
+- **Attributes** keep their quote character. Only what the value needs is escaped: `&` and `<`, and the quote character itself (`"` as `&quot;` in double quotes, `'` as `&apos;` in single quotes). A tab or line break you type is written as `&#9;` or `&#10;`, because XML would otherwise read it as a space. A tab, line break or reference (such as `&#x41;`) already in the value stays as it is unless you change it.
+- **Text** keeps the spaces and line breaks around it: rows show text trimmed, and only the text itself changes. With `xml:space="preserve"` the row shows every space, and you edit them all. A line break you type is written with the file's own line ending. `&` and `<` are escaped, and `>` only where it would follow `]]`, even when the `]]` is made by joining characters already there.
 - An empty element written as `<name></name>` gets its text between the tags.
-- In a file with mixed line endings, XML reads a carriage return directly followed by a line feed as one line break. Where an edit would bring the two together, Nulis adds a carriage return so that each line break still counts.
+- **Mixed line endings:** XML reads a carriage return directly followed by a line feed as one line break. Where an edit would bring the two together, Nulis adds a carriage return so that each line break still counts.
 - **Namespaces:** attributes such as `xmlns:a`, `a:id` and `xml:lang` are edited by their full names. A namespace declaration keeps a value XML Namespaces allows: `xmlns:a` cannot be emptied, and the reserved `xml` and `xmlns` namespace names cannot be bound to another prefix.
 
-Some rows are edited in Raw. Pressing **Enter** on them explains why and offers **Show in Raw**:
+These rows are edited in Raw. Pressing **Enter** on them explains why and offers **Show in Raw**:
 
 - CDATA sections, so they stay exactly as written;
 - an element that mixes text and child elements, and the pieces of its text (an element inside it that holds only text can be edited);
@@ -627,26 +652,34 @@ Some rows are edited in Raw. Pressing **Enter** on them explains why and offers 
 - an element written as `<name/>`, which has no text to edit;
 - a value holding a carriage return written as `&#13;`.
 
-Characters XML does not allow are refused, as in a property list, and the reason names the character. Each edit is one undo step. Before anything changes, Nulis reads the edited value back and refuses the edit if it would not read exactly as typed, and checks that the file is still well-formed.
+Characters XML does not allow are refused, and the reason names the character. Before anything changes, Nulis reads the edited value back and refuses the edit if it would not read exactly as typed, and checks that the file is still well-formed.
 
 #### Binary property lists
 
-A property list in Apple's binary format (`bplist00`) opens as a read-only **Tree**. Its other view is the hexadecimal editor: the switch says **Tree | Hex**, and **Show in Hex** in the row menu or the Tree toolbar shows the row's object in the bytes, with the caret on its first byte. Tree or Hex is remembered for the file in the session, like Tree or Raw; older versions of Nulis open the file in the hexadecimal editor, as before.
+| Action | How |
+| --- | --- |
+| See the bytes | **Hex** in the **Tree \| Hex** switch, or the hexadecimal button: Hex opens at the selected row's object. **Tree** goes back. |
+| See one row's bytes | **Show in Hex** in the row menu or the Tree toolbar: the caret goes to the object's first byte. |
+| Copy and filter | **Copy Value**, **Copy Path** and the filter work as for any property list. |
+
+A property list in Apple's binary format (`bplist00`) opens as a read-only **Tree**. Nothing in Tree edits it, and the text tools are not offered. Tree or Hex is remembered for the file in the session; older versions of Nulis open the file in the hexadecimal editor, as before.
 
 - Every type is shown: dictionaries, arrays, strings (accents and emoji included), integers of any size and sign, reals, dates (also before 1970, to the microsecond, in UTC), data (as Base64, like `<data>`), true and false, UIDs from `NSKeyedArchiver` files, and null.
-- **Copy Value**, **Copy Path** and the filter work as for any property list. Nothing in Tree edits a binary property list, and the text tools are not offered.
 - An object that several dictionaries or arrays share is a row in each place. A small file can therefore stand for very many rows; Tree stops at 1,000,000 rows and says so.
 - A damaged file (a trailer, offset or length that does not fit the file, an object that contains itself, a dictionary key that is not a string, a type Nulis does not read) opens in the hexadecimal editor at the problem, and the status bar gives the reason. Nulis reads version `00` of the format, which is the one Apple and Python write.
 
 #### What Tree changes
 
-Apart from its own edits, Tree does not change the text. Commands that change the text by line, selection or caret are switched off while Tree shows, because the text they would change is not on screen: the Format menu's line, case, indentation, comment, sorting, number and column commands, line ending conversion, Delete Bookmarked Lines, Toggle Bookmark, Paste from History, and the like. Menus and the toolbar show them disabled, and the command palette marks them **Switch to Raw**. Click **Raw** to use them.
+Apart from its own edits, Tree does not change the text.
 
-Everything that shows a place in the text switches the document to Raw for the moment and then runs: Find and Replace from the Find window, Find in Files results, bookmarks, Problems, Go to Line and the other Go commands, Show in Raw, Beautify and Minify, and a Validate that finds a problem. Find Next and Find Previous (F3 and Shift+F3) repeat your last search from the selected row; if you have not searched yet, they open Find. Click **Tree** to go back; that temporary switch is not remembered. Undo, Redo, Save, Reload, Validate, Print and Export to PDF, View As, Read-Only mode, and the hexadecimal editor work from Tree as well.
+- **Switched off while Tree shows:** commands that change the text by line, selection or caret, because that text is not on screen. They include the Format menu's line, case, indentation, comment, sorting, number and column commands, line ending conversion, Delete Bookmarked Lines, Toggle Bookmark, and Paste from History. Menus and the toolbar show them disabled, and the command palette marks them **Switch to Raw**. Click **Raw** to use them.
+- **Switch to Raw for the moment, then run:** everything that shows a place in the text. That is Find and Replace from the Find window, Find in Files results, bookmarks, Problems, Go to Line and the other Go commands, Show in Raw, Beautify and Minify, and a Validate that finds a problem. Click **Tree** to go back; that temporary switch is not remembered.
+- **Work from Tree as they are:** Undo, Redo, Save, Reload, Validate, Print and Export to PDF, View As, Read-Only mode, and the hexadecimal editor.
+- **Find Next and Find Previous** (F3 and Shift+F3) repeat your last search from the selected row; if you have not searched yet, they open Find.
 
 Switching keeps your place: going to Raw puts the caret at the selected row, and going to Tree selects the row at the caret with the rows above it expanded. After an edit in Raw, Tree reads the document again and keeps rows expanded where it can tell they are the same: a dictionary entry by its key, an array item or element by its position when the number of items around it has not changed. A row it is not sure about is collapsed.
 
-When the document cannot be read as a tree (it has an error, is larger than 8 MiB, has more than 1,000,000 rows, or is nested more than 1,000 levels deep), it opens in Raw with the caret at the problem and the status bar says why. If an edit in Raw breaks a document while another pane shows it as a Tree, that pane shows the reason and **Show in Raw** instead. Tree never loads external entities or files named in a DOCTYPE; an entity the document defines itself is shown as written.
+**When there is no tree.** A document that has an error, is larger than 8 MiB, has more than 1,000,000 rows, or is nested more than 1,000 levels deep opens in Raw (a binary property list in Hex) with the caret at the problem, and the status bar says why. If an edit in Raw breaks a document while another pane shows it as a Tree, that pane shows the reason and **Show in Raw** instead. Tree never loads external entities or files named in a DOCTYPE; an entity the document defines itself is shown as written.
 
 ### Hexadecimal editor
 
@@ -806,6 +839,28 @@ These are the defaults. Shortcuts for commands can be changed under **Settings �
 | Alt + Shift + drag | Select a rectangle |
 | Double-click / triple-click | Select word / line |
 | Escape | Close the Find and Replace window, a list, or a dialog; cancel a drag |
+
+#### In Tree
+
+While a Tree has the focus, these keys act on its rows. Some of them do something else in the text editor, as the last column says.
+
+| Shortcut | Action in Tree | In the text editor |
+| --- | --- | --- |
+| ↑ / ↓, Page Up / Page Down, Home / End | Move between rows | Move the caret |
+| → / ← | Expand / collapse, or move to the first child / the parent | Move the caret |
+| Enter | Edit the value (a binary property list: nothing); in filter results, show the match in the full tree | New line |
+| Shift Enter (while editing) | New line in a string, key, attribute value or text | — |
+| Tab / Shift Tab (while editing) | Save and open the next / previous cell | Indent / outdent |
+| Escape | Cancel an edit, or clear the filter | Close a list or a dialog |
+| F2 | Rename the key (property list) | Next bookmark |
+| Ctrl/⌘ Enter | Add an item after the row (property list) | Open a new line below |
+| Ctrl/⌘ Shift Enter | Add an item inside a dictionary or array (property list) | — |
+| Ctrl/⌘ D | Duplicate the row (property list) | Select the word at the caret |
+| Alt/⌥ ↑ / Alt/⌥ ↓ | Move the row up / down (property list) | Move line up / down |
+| Delete, Backspace | Delete the row (property list) | Delete a character |
+| Ctrl/⌘ C | Copy the value | Copy the selection |
+| Shift F10 | Open the row menu | — |
+| F3 / Shift F3 | Find next / previous from the selected row | Find next / previous |
 
 ## Limits
 

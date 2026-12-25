@@ -53,7 +53,13 @@ const DOCUMENT_SECTIONS: Record<string, string> = { "PLUGIN_GUIDE.md": "Building
 function linkTarget(href: string | undefined): { section?: string; heading?: string } | null {
   if (!href || /^[a-z][a-z0-9+.-]*:/i.test(href)) return null;
   const [path, heading] = href.split("#", 2);
-  if (!path) return heading ? { heading } : null;
+  if (!path) {
+    if (!heading) return null;
+    // A heading of the user guide may be in another chapter: open that one.
+    const owner = HELP_SECTIONS.find((item) => [...item.body.matchAll(/^#{3,4} (.+)$/gm)]
+      .some((match) => slug(match[1]!.trim()) === heading));
+    return owner ? { section: owner.id, heading } : { heading };
+  }
   const title = DOCUMENT_SECTIONS[path.split("/").pop() ?? ""];
   const target = HELP_SECTIONS.find((item) => item.title === title);
   return target ? { section: target.id, heading } : null;
