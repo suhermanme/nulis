@@ -378,7 +378,12 @@ impl LspClient {
 
     fn send(&self, message: &Value) -> Result<(), LspError> {
         let mut writer = self.writer.lock().map_err(|_| LspError::Stopped)?;
-        write_message(&mut *writer, message).map_err(|_| LspError::Stopped)
+        write_message(&mut *writer, message).map_err(|_| {
+            // A server that cannot take input is stopped, even before the
+            // reader sees its output close or the process can be reaped.
+            self.stopped.store(true, Ordering::Release);
+            LspError::Stopped
+        })
     }
 
     fn forget(&self, id: i64) {
