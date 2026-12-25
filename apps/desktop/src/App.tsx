@@ -55,6 +55,7 @@ import { useDocumentProblems } from "./useDocumentProblems";
 import { useClipboardHistory } from "./useClipboardHistory";
 import { useRecentFiles } from "./useRecentFiles";
 import { useQuickOpen } from "./useQuickOpen";
+import { CommandPalette, useCommandPalette } from "./CommandPalette";
 import { LargeExportDialog, usePdfExport } from "./usePdfExport";
 import { errorMessage } from "./errors";
 import { WorkTabs } from "./EditorLayout";
@@ -68,7 +69,7 @@ import {
   FIND_EVENTS, FindReplacePanel, ResultsWindow, type FindContext, type FindMessage, type FindTab, type MatchTarget, type ResultList,
 } from "./FindReplacePanel";
 import { Icon, IconButton, iconForCommand } from "./icons";
-import { EDITOR_ACTIONS, FIND_WINDOW_COMMANDS, LINE_ENDING_LABELS, PALETTE_COMMANDS, shortcutLabel, type EditorActionName } from "./commands";
+import { EDITOR_ACTIONS, FIND_WINDOW_COMMANDS, LINE_ENDING_LABELS, shortcutLabel, type EditorActionName } from "./commands";
 import {
   closeWindowAfterSave, configureNativeMenu, executeCommand, getApplicationInfo, getMarkdownPreviewSource, listCommands, openFindWindow, openHelpWindow, openResultsWindow, openSettingsWindow, takeLaunchPaths, type HelpTopic,
   setToolsMenu,
@@ -234,7 +235,6 @@ export function App() {
   const resultsForWindow = useRef<ResultList | null>(null);
   const findMessageRef = useRef<(message: FindMessage) => void>(() => undefined);
   const [revealTarget, setRevealTarget] = useState<{ documentId: string; byteOffset: string } | null>(null);
-  const [paletteOpen, setPaletteOpen] = useState(false);
   const terminal = useTerminalDock();
   const [macroOpen, setMacroOpen] = useState(false);
   const [pluginOpen, setPluginOpen] = useState(false);
@@ -252,8 +252,6 @@ export function App() {
   } | null>(null);
   // Outside changes already asked about, as `documentId:kind`, so each is asked once.
   const promptedChanges = useRef(new Set<string>());
-  const [paletteQuery, setPaletteQuery] = useState("");
-  const [paletteIndex, setPaletteIndex] = useState(0);
   const [sessionReady, setSessionReady] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [pendingCloseId, setPendingCloseId] = useState<string | null>(null);
@@ -514,16 +512,8 @@ export function App() {
     },
     [activeDocumentId, documents, secondaryDocumentId],
   );
-  const paletteCommands = useMemo(() => {
-    const query = paletteQuery.trim().toLocaleLowerCase();
-    return commands.filter((command) => PALETTE_COMMANDS.has(command.id)
-      || command.category.startsWith("Plugin ·"))
-      .filter((command) => !command.id.startsWith("tools.") || toolAvailable(command.id))
-      .filter((command) => !query
-        || `${command.title} ${command.category} ${command.id}`.toLocaleLowerCase().includes(query))
-      .slice(0, 100);
-    // `toolAvailable` depends only on the focused document's tools.
-  }, [commands, paletteQuery, tools]);
+  const palette = useCommandPalette({ commands, tools, toolAvailable });
+  const { paletteOpen, setPaletteOpen, setPaletteQuery, setPaletteIndex } = palette;
 
   useEffect(() => {
     if (!sessionReady || pluginsActivatedRef.current) return;
@@ -2271,28 +2261,7 @@ export function App() {
           onClick={(event) => openLineEndingMenu(event.currentTarget)}>{lineEndingLabel}</button> : <span>LF</span>}
       </footer>
 
-      {paletteOpen ? <div className="palette-backdrop" role="presentation"
-        onMouseDown={(event) => { if (event.target === event.currentTarget) setPaletteOpen(false); }}>
-        <section className="command-palette" role="dialog" aria-modal="true" aria-label="Command palette">
-          <input autoFocus aria-label="Search commands" placeholder="Type a command" value={paletteQuery}
-            onChange={(event) => { setPaletteQuery(event.currentTarget.value); setPaletteIndex(0); }}
-            onKeyDown={(event) => {
-              if (event.key === "ArrowDown") { event.preventDefault(); setPaletteIndex((index) => Math.min(index + 1, paletteCommands.length - 1)); }
-              if (event.key === "ArrowUp") { event.preventDefault(); setPaletteIndex((index) => Math.max(index - 1, 0)); }
-              if (event.key === "Enter" && paletteCommands[paletteIndex]) { event.preventDefault(); void runPaletteCommand(paletteCommands[paletteIndex]); }
-              if (event.key === "Escape") setPaletteOpen(false);
-            }} />
-          <div className="palette-results" role="listbox" aria-label="Commands">
-            {paletteCommands.map((command, index) => <button type="button" role="option"
-              aria-selected={index === paletteIndex} className={index === paletteIndex ? "selected" : ""}
-              key={command.id} onMouseEnter={() => setPaletteIndex(index)}
-              onClick={() => void runPaletteCommand(command)}>
-              <span>{command.title}</span><small>{command.category}</small>
-            </button>)}
-            {paletteCommands.length === 0 ? <p>No matching commands</p> : null}
-          </div>
-        </section>
-      </div> : null}
+      {paletteOpen ? <CommandPalette palette={palette} onRun={runPaletteCommand} /> : null}
       {recentPicker}
       {quickPicker}
       {historyPicker}
