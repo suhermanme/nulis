@@ -145,9 +145,12 @@ The owner accepted the four decisions and both display changes on 2026-12-25. Re
 
 **Read back with Python.** I wrote every applied edit of four seeds to files (with a temporary change to the test, not committed) and read each before and after file with Python's expat, with namespaces on. 23,191 edits: every file parses, exactly the edited row's value changed, and it reads as typed, with the spaces around trimmed text kept. Windows-1252 files are included. Before the namespace refusal, 288 of the first 11,543 failed with "must not undeclare prefix", and nothing else failed.
 
+## Manual check (owner, 2026-12-25)
+
+The owner tested the review build (`~/Desktop/Nulis.app`, commit `7c9778a`) by hand on macOS and reported that it works. The owner accepted the namespace refusal. **M58 is accepted.**
+
 ## Not tested
 
-- The app by hand. Your manual check is the acceptance.
 - Windows and Linux by hand, and screen readers.
 - XML parsers other than Python's expat (see "Review of 7cb878d").
 
@@ -169,4 +172,4 @@ The build is `~/Desktop/Nulis.app`. It shares settings, the session and recovery
 
 ## Next
 
-Stop here for your review and manual check. M59 (binary plist, read-only Tree) waits for your approval. `feat/xml-editing-m58` is pushed, with no pull request. Pull request #41 (M57) is open, and nothing is merged by me. The version is unchanged.
+M58 is accepted. The M58 pull request is opened against `main` once pull request #41 (M57) is merged. M59 (binary plist, read-only Tree) is approved to start once CI is green on that pull request, on a new branch from `feat/xml-editing-m58`. Nothing is merged by me, and the version is unchanged.
