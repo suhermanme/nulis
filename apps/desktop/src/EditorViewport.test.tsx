@@ -490,7 +490,9 @@ test("reveals a retained caret outside the first bounded viewport when a tab ope
     documentId: "document-deep", byteOffset: "1000", maxBytes: 32 * 1024,
   });
   expect(container.querySelector(".caret")).toBeInTheDocument();
-  expect(screen.getByRole("textbox", { name: "Deep editor" })).toHaveFocus();
+  // Focus is given by an effect once the view is known, which can land a tick
+  // after the text on a loaded runner.
+  await waitFor(() => expect(screen.getByRole("textbox", { name: "Deep editor" })).toHaveFocus());
 });
 
 test("does not reset the viewport merely because the document revision changes", async () => {
