@@ -254,7 +254,7 @@ mod tests {
     fn every_bundled_theme_meets_the_contrast_floors() {
         let catalog = ThemeCatalog::new(std::env::temp_dir().join("nulis-no-user-themes"));
         let themes = catalog.list().expect("themes");
-        assert_eq!(themes.len(), 99);
+        assert_eq!(themes.len(), 102);
         for record in themes {
             let theme = &record.theme;
             let name = &theme.name;

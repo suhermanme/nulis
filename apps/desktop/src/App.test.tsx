@@ -1070,7 +1070,7 @@ test("applies and persists editor appearance settings at the observed revision",
   const dialog = await openSettings();
   fireEvent.click(within(dialog).getByRole("tab", { name: "Appearance & Themes" }));
   const themes = within(dialog).getByRole("combobox", { name: "Color theme" });
-  expect(themes.querySelectorAll("option")).toHaveLength(99);
+  expect(themes.querySelectorAll("option")).toHaveLength(102);
   expect(within(dialog).getByRole("option", { name: "NvChad · Radium" })).toBeInTheDocument();
   fireEvent.change(themes, { target: { value: "nulis.paper-light" } });
   fireEvent.click(within(dialog).getByRole("tab", { name: "Editor" }));

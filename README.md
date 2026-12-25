@@ -62,7 +62,7 @@ brew install --cask nulis
 
 ![Six carets on the price column of a CSV file, with the status bar showing their sum](docs/images/screenshots/column-sum.png)
 
-**99 themes, light and dark.** Nulis's own Ember Night and Paper Current, plus the NvChad collection. The theme you apply recolors the whole application, and keeps the selection easy to see. Duplicate any theme to get an editable copy of it, pick its colors in the panel with a live preview, and Nulis keeps it as your own theme.
+**102 themes, light and dark.** Nulis's own Ember Night, Malam, Sunyi, Paper Current and Siang, plus the NvChad collection. The theme you apply recolors the whole application, and keeps the selection easy to see. Duplicate any theme to get an editable copy of it, pick its colors in the panel with a live preview, and Nulis keeps it as your own theme.
 
 ![The same Rust code in six themes: Ember Night, Paper Current, Tokyonight, Catppuccin Latte, Gruvbox, and Rosepine Dawn](docs/images/screenshots/themes.png)
 
@@ -117,7 +117,7 @@ brew install --cask nulis
 ### Customization and extension
 
 - **Settings window** with sections for the editor, appearance, languages, keybindings, menus and toolbar, workspaces, and extensions.
-- **99 built-in color themes**, with Nulis's own Ember Night and Paper Current first, plus user themes: install a theme file, duplicate any theme into your own editable copy, and pick its colors with a live preview. In every theme the selection, secondary text, and toolbar icons are kept clearly visible, and the panel names any color Nulis will paint stronger than you picked it.
+- **102 built-in color themes**, with Nulis's own five first (Ember Night, Malam and Sunyi dark; Paper Current and Siang light), plus user themes: install a theme file, duplicate any theme into your own editable copy, and pick its colors with a live preview. In every theme the selection, secondary text, and toolbar icons are kept clearly visible, and the panel names any color Nulis will paint stronger than you picked it.
 - **Configurable** shortcuts, File menu, and main toolbar.
 - **Macros** (record and replay) and **scripts** that run only after explicit approval of the commands they use.
 - **Plugins** written in JavaScript, each running in an isolated worker process and approved by content digest, or **declarative language plugins** that add highlighting, indentation, completion, and snippets as data and run no code. Every approved plugin and every feature family it contributes can be switched off separately.

@@ -1,5 +1,8 @@
 import emberTheme from "../../../themes/nulis-ember-dark.nulis-theme.json";
 import paperTheme from "../../../themes/nulis-paper-light.nulis-theme.json";
+import sunyiTheme from "../../../themes/nulis-sunyi-dark.nulis-theme.json";
+import malamTheme from "../../../themes/nulis-malam-dark.nulis-theme.json";
+import siangTheme from "../../../themes/nulis-siang-light.nulis-theme.json";
 import nvchadCatalog from "../../../themes/nvchad-catalog.json";
 import type { EditorPreferences, ThemeCustomFloors, ThemeKind, ThemeRecord } from "./contracts";
 
@@ -26,7 +29,10 @@ export const FONT_FAMILIES = [
 
 export const BUILT_IN_THEMES: ThemeRecord[] = [
   { id: emberTheme.id, name: emberTheme.name, version: emberTheme.version, kind: "dark", colors: emberTheme.colors, builtIn: true },
+  { id: malamTheme.id, name: malamTheme.name, version: malamTheme.version, kind: "dark", colors: malamTheme.colors, builtIn: true },
   { id: paperTheme.id, name: paperTheme.name, version: paperTheme.version, kind: "light", colors: paperTheme.colors, builtIn: true },
+  { id: siangTheme.id, name: siangTheme.name, version: siangTheme.version, kind: "light", colors: siangTheme.colors, builtIn: true },
+  { id: sunyiTheme.id, name: sunyiTheme.name, version: sunyiTheme.version, kind: "dark", colors: sunyiTheme.colors, builtIn: true },
   ...nvchadCatalog.map((theme) => ({
     id: theme.id,
     name: theme.name,

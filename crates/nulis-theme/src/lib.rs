@@ -302,6 +302,9 @@ fn built_in_themes() -> Result<Vec<ThemeRecord>, ThemeError> {
     let mut themes = [
         include_str!("../../../themes/nulis-ember-dark.nulis-theme.json"),
         include_str!("../../../themes/nulis-paper-light.nulis-theme.json"),
+        include_str!("../../../themes/nulis-sunyi-dark.nulis-theme.json"),
+        include_str!("../../../themes/nulis-malam-dark.nulis-theme.json"),
+        include_str!("../../../themes/nulis-siang-light.nulis-theme.json"),
     ]
     .into_iter()
     .map(serde_json::from_str::<Theme>)
@@ -998,19 +1001,25 @@ return M
             "example.ocean"
         );
         let listed = catalog.list().expect("list");
-        assert_eq!(listed.len(), 100);
+        assert_eq!(listed.len(), 103);
         // Sorted by name, which puts Nulis's own themes first.
         let names: Vec<_> = listed
             .iter()
             .map(|record| record.theme.name.as_str())
             .collect();
         assert_eq!(
-            &names[..2],
-            ["Nulis · Ember Night", "Nulis · Paper Current"]
+            &names[..5],
+            [
+                "Nulis · Ember Night",
+                "Nulis · Malam",
+                "Nulis · Paper Current",
+                "Nulis · Siang",
+                "Nulis · Sunyi"
+            ]
         );
-        assert!(names[2..].windows(2).all(|pair| pair[0] <= pair[1]));
+        assert!(names[5..].windows(2).all(|pair| pair[0] <= pair[1]));
         catalog.uninstall("example.ocean").expect("uninstall");
-        assert_eq!(catalog.list().expect("list").len(), 99);
+        assert_eq!(catalog.list().expect("list").len(), 102);
     }
 
     #[test]
@@ -1068,7 +1077,7 @@ return M
         let listed = ThemeCatalog::new(directory.path().join("themes"))
             .list()
             .expect("built-ins");
-        assert_eq!(listed.len(), 99);
+        assert_eq!(listed.len(), 102);
         assert!(listed.iter().all(|item| item.built_in));
     }
 
