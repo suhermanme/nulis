@@ -9,12 +9,7 @@
 
 use nulis_lsp::{read_message, write_message};
 use serde_json::{json, Value};
-use std::{
-    collections::HashMap,
-    io::{self, BufReader},
-    thread,
-    time::Duration,
-};
+use std::{collections::HashMap, io, thread, time::Duration};
 
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -24,7 +19,7 @@ fn main() {
         .unwrap_or_default()
         .to_owned();
     let utf16 = arguments.iter().any(|argument| argument == "--utf16");
-    let mut input = BufReader::new(io::stdin());
+    let mut input = io::stdin().lock();
     let mut output = io::stdout();
     let mut documents: HashMap<String, String> = HashMap::new();
     while let Ok(Some(message)) = read_message(&mut input) {
