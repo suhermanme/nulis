@@ -9,23 +9,39 @@ use std::{
 };
 
 /// The fake server from `nulis-lsp`, built with the Cargo running these
-/// tests (nothing to do when it is up to date).
+/// tests (nothing to do when it is up to date). Cargo reports where it put
+/// the executable: guessing from the test binary's own path breaks when Cargo
+/// changes its build directory layout, as Cargo 1.100 did.
 fn fake_server() -> PathBuf {
     static PATH: OnceLock<PathBuf> = OnceLock::new();
     PATH.get_or_init(|| {
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-        let status = std::process::Command::new(cargo)
-            .args(["build", "-q", "-p", "nulis-lsp", "--bin", "nulis-fake-lsp"])
-            .status()
+        let output = std::process::Command::new(cargo)
+            .args([
+                "build",
+                "-q",
+                "-p",
+                "nulis-lsp",
+                "--bin",
+                "nulis-fake-lsp",
+                "--message-format=json",
+            ])
+            .stderr(std::process::Stdio::inherit())
+            .output()
             .expect("cargo");
-        assert!(status.success(), "building the fake language server failed");
-        let target = std::env::current_exe()
-            .expect("test binary")
-            .parent()
-            .and_then(Path::parent)
-            .expect("target directory")
-            .to_path_buf();
-        target.join(format!("nulis-fake-lsp{}", std::env::consts::EXE_SUFFIX))
+        assert!(
+            output.status.success(),
+            "building the fake language server failed"
+        );
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|message| {
+                message["reason"] == "compiler-artifact"
+                    && message["target"]["name"] == "nulis-fake-lsp"
+            })
+            .find_map(|message| message["executable"].as_str().map(PathBuf::from))
+            .expect("cargo reported the fake language server's executable")
     })
     .clone()
 }
