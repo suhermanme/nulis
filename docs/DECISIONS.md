@@ -226,3 +226,9 @@ The Appearance panel carried a checkbox beside **Apply**: the theme select plus 
 
 **Amended (2026-12-25): 1.91.** `boa_engine` 0.22, the plugin host's JavaScript engine (Dependabot #20), declares Rust 1.91, so `rust-version` is 1.91. Rust 1.91 was released in October 2025.
 
+
+## ADR-0027 — The structure tree is a view; its edits are splices
+
+**Status:** Accepted (plan 7; owner approval 2026-12-25)
+
+Property lists and XML get a Tree mode beside the text editor. A tree editor usually keeps a model of the document and writes the whole file back from it, which drops comments, rewrites whitespace, quoting and key order, and turns a one-value change into a whole-file diff. In Nulis the text stays the only source of truth: the core derives a bounded, flat index from the text at one revision, and the interface asks for pages of rows by revision. A tree edit (from M57) becomes a set of byte splices over the original text, validated in memory first and applied with `replace_many` as one undo step, so every byte outside the edited ranges is unchanged and Undo, recovery and other panes work exactly as for typing. Requests name their revision and are refused when stale; the core enforces Read-Only. The index is built only when Tree is shown, without holding the sessions lock, and keeps only the current revision. No DTD is fetched and no custom entity expanded. Consequences: no new dependency (the existing tokenizer and plist checks are reused); a new `Structure` capability so JSON or YAML could follow; moving or deleting rows must decide which comments go with them (rules in `IMPROVEMENT_PLAN_7.md` §4.12); and the mode is remembered only when the user chooses it, in a new optional session field. Details: `IMPROVEMENT_PLAN_7.md`.
