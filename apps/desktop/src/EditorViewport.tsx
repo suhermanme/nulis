@@ -63,12 +63,13 @@ import {
   byteOffsetForClientX, byteOffsetForUtf16, lineHighlights, renderLineText, scalarColumnForByte, scalarColumnForClientX,
   utf16IndexAtPoint, utf16IndexForByte, utf16IndexForScalarColumn, viewportContainsByte,
 } from "./viewportText";
+import {
+  anchorIndex, backwardProbeByte, forwardWindowStart, slideDirection, VIEWPORT_BYTES, type SlideDirection,
+} from "./viewportWindow";
 
-const VIEWPORT_BYTES = 32 * 1024;
 export const READ_ONLY_MESSAGE = "Read-only: switch to Edit mode to change this document";
 const LINE_HEIGHT = 22;
 const OVERSCAN_LINES = 8;
-const MAX_PAGE_HISTORY = 256;
 const AUTO_SCROLL_EDGE = 36;
 const MAP_ROW_HEIGHT = 4;
 const MAX_DIAGNOSTICS_PER_LINE = 50;
@@ -331,7 +332,6 @@ export function EditorViewport({
   const [collapsedFolds, setCollapsedFolds] = useState<string[]>([]);
   const [currentFindMatch, setCurrentFindMatch] = useState<Selection | null>(null);
   const [currentCursor, setCurrentCursor] = useState<ViewportCursor>(FIRST_CURSOR);
-  const [pageHistory, setPageHistory] = useState<ViewportCursor[]>([]);
   const [dropTargetByte, setDropTargetByte] = useState<string | null>(null);
   // The pointer while selected text is pressed or dragged: move, copy, or no drop here.
   const [textDragCursor, setTextDragCursor] = useState<"move" | "copy" | "invalid" | null>(null);
@@ -355,6 +355,12 @@ export function EditorViewport({
   const composingRef = useRef(false);
   const suppressedCompositionRef = useRef<string | null>(null);
   const dragPageLoadRef = useRef(false);
+  // Sliding the bounded window (see viewportWindow.ts).
+  const slidingRef = useRef(false);
+  const pendingAnchorRef = useRef<{ startByte: string; offset: number } | null>(null);
+  const restoredScrollTopRef = useRef<number | null>(null);
+  const lastScrollTopRef = useRef(0);
+  const displayedLinesRef = useRef<Array<{ line: ViewportSnapshot["lines"][number]; lineIndex: number }>>([]);
   const mapNavigationGenerationRef = useRef(0);
   const loadGenerationRef = useRef(0);
 
@@ -382,7 +388,6 @@ export function EditorViewport({
 
   useEffect(() => {
     let cancelled = false;
-    setPageHistory([]);
     void load(FIRST_CURSOR).then(async (initial) => {
       const activeByte = BigInt(initial.selections[0]?.activeByte ?? "0");
       if (cancelled || viewportContainsByte(initial, activeByte)) return;
@@ -425,7 +430,6 @@ export function EditorViewport({
         line: first?.line ?? "1",
         lineContinuation: first?.continuation ?? false,
       });
-      setPageHistory([]);
       setScrollTop(0);
       if (surfaceRef.current) surfaceRef.current.scrollTop = 0;
     }).catch((error: unknown) => {
@@ -604,6 +608,115 @@ export function EditorViewport({
     }
     inputRef.current?.focus({ preventScroll: true });
   }, [currentCursor, document.documentId, load, scrollCaretIntoView]);
+
+  /** The first line on screen and how far the view is scrolled into it. */
+  const visibleAnchor = useCallback((): { index: number; startByte: string; offset: number } | null => {
+    const surface = surfaceRef.current;
+    const shown = displayedLinesRef.current;
+    if (!surface || shown.length === 0) return null;
+    if (wordWrap) {
+      for (const row of surface.querySelectorAll<HTMLElement>("[data-line-start]")) {
+        if (row.offsetTop + row.offsetHeight <= surface.scrollTop) continue;
+        const index = shown.findIndex(({ line }) => line.startByte === row.dataset.lineStart);
+        if (index < 0) return null;
+        return { index, startByte: row.dataset.lineStart ?? "0", offset: surface.scrollTop - row.offsetTop };
+      }
+      return null;
+    }
+    const index = Math.min(shown.length - 1, Math.floor(surface.scrollTop / rowHeight));
+    const line = shown[index]?.line;
+    return line ? { index, startByte: line.startByte, offset: surface.scrollTop - index * rowHeight } : null;
+  }, [rowHeight, wordWrap]);
+
+  /** Fetches the window beyond one edge and keeps the line on screen in place. */
+  const slideWindow = useCallback(async (direction: SlideDirection) => {
+    const current = snapshotRef.current;
+    const surface = surfaceRef.current;
+    if (!current || !surface || slidingRef.current) return;
+    const anchor = visibleAnchor();
+    if (!anchor) return;
+    let fetch: Promise<ViewportSnapshot>;
+    if (direction === "next") {
+      const shown = displayedLinesRef.current;
+      // Keep a screen of lines above the view, so scrolling back stays local.
+      const screenRows = Math.max(1, Math.ceil(surface.clientHeight / rowHeight));
+      const keepFrom = shown[Math.max(0, anchor.index - screenRows)]?.lineIndex ?? 0;
+      const cursor = forwardWindowStart(current.lines, keepFrom);
+      if (!cursor) return;
+      fetch = getViewport({
+        documentId: document.documentId,
+        startByte: cursor.byteOffset,
+        startLine: cursor.line,
+        lineContinuation: cursor.lineContinuation,
+        maxBytes: VIEWPORT_BYTES,
+      });
+    } else {
+      const probe = backwardProbeByte(current.lines[0]?.startByte ?? "0");
+      if (probe === null) return;
+      fetch = getViewportAt({ documentId: document.documentId, byteOffset: probe, maxBytes: VIEWPORT_BYTES });
+    }
+    slidingRef.current = true;
+    const generation = ++loadGenerationRef.current;
+    try {
+      const loaded = await fetch;
+      if (generation !== loadGenerationRef.current) return;
+      const first = loaded.lines[0];
+      pendingAnchorRef.current = { startByte: anchor.startByte, offset: anchor.offset };
+      setCurrentCursor({
+        byteOffset: first?.startByte ?? "0",
+        line: first?.line ?? "1",
+        lineContinuation: first?.continuation ?? false,
+      });
+      // A drag in progress keeps its previewed selection in the new window.
+      const drag = dragSelectionRef.current;
+      setSnapshot(drag && !drag.move
+        ? { ...loaded, selections: drag.selections, rectangularSelection: drag.rectangularSelection }
+        : loaded);
+    } catch (error: unknown) {
+      onStatus(error instanceof Error ? error.message : "Could not load more of the document");
+    } finally {
+      slidingRef.current = false;
+    }
+  }, [document.documentId, onStatus, rowHeight, visibleAnchor]);
+
+  // After a slide, put the anchored line back where it was on screen.
+  useLayoutEffect(() => {
+    const anchor = pendingAnchorRef.current;
+    const surface = surfaceRef.current;
+    if (!anchor || !surface || !snapshot) return;
+    pendingAnchorRef.current = null;
+    const shown = displayedLinesRef.current;
+    const index = anchorIndex(shown.map(({ line }) => line), anchor.startByte);
+    let top = 0;
+    if (index >= 0) {
+      if (wordWrap) {
+        const startByte = shown[index]?.line.startByte ?? "";
+        top = surface.querySelector<HTMLElement>(`[data-line-start="${startByte}"]`)?.offsetTop ?? 0;
+      } else {
+        top = index * rowHeight;
+      }
+    }
+    surface.scrollTop = Math.max(0, top + (index >= 0 ? anchor.offset : 0));
+    // The scroll event this causes is not the reader scrolling.
+    restoredScrollTopRef.current = surface.scrollTop;
+    lastScrollTopRef.current = surface.scrollTop;
+    setScrollTop(surface.scrollTop);
+  }, [rowHeight, snapshot, wordWrap]);
+
+  /** Slides the window when the view nears an edge in the direction it moves. */
+  const maybeSlide = useCallback((moving: SlideDirection) => {
+    const surface = surfaceRef.current;
+    const current = snapshotRef.current;
+    if (!surface || !current || markdownMode === "view") return;
+    const direction = slideDirection({
+      scrollTop: surface.scrollTop,
+      scrollHeight: surface.scrollHeight,
+      clientHeight: surface.clientHeight,
+      hasNext: Boolean(current.next),
+      atDocumentStart: (current.lines[0]?.startByte ?? "0") === "0",
+    });
+    if (direction === moving) void slideWindow(direction);
+  }, [markdownMode, slideWindow]);
 
   // Another view of the same document (a second pane) advanced the
   // revision: reload this view in place so text and line markers stay current.
@@ -902,7 +1015,6 @@ export function EditorViewport({
         maxBytes: VIEWPORT_BYTES,
       });
       const first = revealed.lines[0];
-      setPageHistory((history) => [...history.slice(-(MAX_PAGE_HISTORY - 1)), currentCursor]);
       setCurrentCursor({
         byteOffset: first?.startByte ?? active.toString(),
         line: first?.line ?? "1",
@@ -912,7 +1024,7 @@ export function EditorViewport({
       setScrollTop(0);
       if (surfaceRef.current) surfaceRef.current.scrollTop = 0;
     },
-    [currentCursor, document.documentId, scrollCaretIntoView, snapshot],
+    [document.documentId, scrollCaretIntoView, snapshot],
   );
 
   useEffect(() => {
@@ -1573,7 +1685,6 @@ export function EditorViewport({
       const caret = first
         ? (BigInt(first.startByte) + BigInt(byteOffsetForUtf16(first.text, first.sourceByteWidths, units))).toString()
         : "0";
-      setPageHistory((history) => [...history.slice(-(MAX_PAGE_HISTORY - 1)), currentCursor]);
       setCurrentCursor({ byteOffset: caret, line: first?.line ?? "1", lineContinuation: first?.continuation ?? false });
       setSnapshot(revealed);
       setScrollTop(0);
@@ -1615,46 +1726,48 @@ export function EditorViewport({
     // Runs once per request; the functions above are current for this render.
   }, [searchTick, snapshot === null]);
 
-  const loadNext = () => {
-    if (!snapshot?.next) return;
-    setPageHistory((history) => [...history.slice(-(MAX_PAGE_HISTORY - 1)), currentCursor]);
-    void load(snapshot.next).catch((error: unknown) => {
-      onStatus(error instanceof Error ? error.message : "Could not load next viewport");
-    });
+  /** Page Up and Page Down: scroll a screen, sliding the window as needed. */
+  const scrollPage = (direction: SlideDirection) => {
+    const surface = surfaceRef.current;
+    if (!surface) return;
+    const step = Math.max(rowHeight, surface.clientHeight - rowHeight);
+    surface.scrollTop = Math.max(0, surface.scrollTop + (direction === "next" ? step : -step));
+    setScrollTop(surface.scrollTop);
+    maybeSlide(direction);
   };
 
-  const loadPrevious = () => {
-    const previous = pageHistory[pageHistory.length - 1];
-    if (!previous) return;
-    setPageHistory((history) => history.slice(0, -1));
-    void load(previous).catch((error: unknown) => {
-      onStatus(error instanceof Error ? error.message : "Could not load previous viewport");
-    });
-  };
-
-  const loadDragPage = async (direction: "previous" | "next") => {
-    if (!snapshot || dragPageLoadRef.current) return;
-    const previous = pageHistory[pageHistory.length - 1];
-    const cursor = direction === "next" ? snapshot.next : previous;
-    if (!cursor) return;
+  /** A drag at an edge with nothing left to scroll: continue into the window
+   * beyond it, extending the selection to the first line past the edge. */
+  const loadDragPage = async (direction: SlideDirection) => {
+    if (!snapshot || dragPageLoadRef.current || slidingRef.current) return;
+    const firstStart = snapshot.lines[0]?.startByte ?? "0";
+    const probe = direction === "previous" ? backwardProbeByte(firstStart) : null;
+    const cursor = direction === "next" ? snapshot.next : null;
+    if (direction === "next" ? !cursor : probe === null) return;
     dragPageLoadRef.current = true;
     try {
-      if (direction === "next") {
-        setPageHistory((history) => [...history.slice(-(MAX_PAGE_HISTORY - 1)), currentCursor]);
-      } else {
-        setPageHistory((history) => history.slice(0, -1));
+      const loaded = cursor
+        ? await load(cursor)
+        : await getViewportAt({ documentId: document.documentId, byteOffset: probe ?? "0", maxBytes: VIEWPORT_BYTES });
+      if (!cursor) {
+        const first = loaded.lines[0];
+        setCurrentCursor({
+          byteOffset: first?.startByte ?? "0", line: first?.line ?? "1", lineContinuation: first?.continuation ?? false,
+        });
+        setSnapshot(loaded);
       }
-      const loaded = await load(cursor);
+      // Going back, the line just before the old window's first line.
+      const before = anchorIndex(loaded.lines, firstStart);
       const boundaryLine = direction === "next"
         ? loaded.lines[0]
-        : loaded.lines[loaded.lines.length - 1];
+        : loaded.lines[before > 0 ? before - 1 : loaded.lines.length - 1];
       const boundaryOffset = boundaryLine
         ? (BigInt(boundaryLine.startByte)
           + BigInt(boundaryLine.sourceByteWidths.reduce(
             (total, width) => total + width,
             0,
           ))).toString()
-        : cursor.byteOffset;
+        : firstStart;
       const drag = dragSelectionRef.current;
       if (drag && !drag.move) {
         const target = drag.selections[drag.targetIndex];
@@ -1950,10 +2063,10 @@ export function EditorViewport({
       void moveVertical(event.key === "ArrowUp" ? "up" : "down", event.shiftKey);
     } else if (event.key === "PageDown") {
       event.preventDefault();
-      loadNext();
+      scrollPage("next");
     } else if (event.key === "PageUp") {
       event.preventDefault();
-      loadPrevious();
+      scrollPage("previous");
     } else if (event.key.length === 1) {
       event.preventDefault();
       void insertText(event.key, true);
@@ -1994,7 +2107,15 @@ export function EditorViewport({
   };
 
   const onScroll = (event: UIEvent<HTMLDivElement>) => {
-    setScrollTop(event.currentTarget.scrollTop);
+    const top = event.currentTarget.scrollTop;
+    setScrollTop(top);
+    const previous = lastScrollTopRef.current;
+    lastScrollTopRef.current = top;
+    if (restoredScrollTopRef.current === top) {
+      restoredScrollTopRef.current = null;
+      return;
+    }
+    if (top !== previous) maybeSlide(top > previous ? "next" : "previous");
   };
 
   // The caret is worked out below, once a viewport exists; this reports it
@@ -2042,6 +2163,7 @@ export function EditorViewport({
       const lineNumber = BigInt(line.line);
       return lineNumber > BigInt(fold.startLine) && lineNumber <= BigInt(fold.endLine);
     }));
+  displayedLinesRef.current = displayedLines;
   const visibleCount = Math.ceil(viewportHeight / rowHeight);
   const firstVisible = wordWrap
     ? 0
@@ -2122,7 +2244,6 @@ export function EditorViewport({
       .then((revealed) => {
         if (generation !== mapNavigationGenerationRef.current) return;
         const first = revealed.lines[0];
-        setPageHistory((history) => [...history.slice(-(MAX_PAGE_HISTORY - 1)), currentCursor]);
         setCurrentCursor({ byteOffset: first?.startByte ?? selected.byteOffset, line: first?.line ?? "1",
           lineContinuation: first?.continuation ?? false });
         setSnapshot(revealed);
@@ -2374,6 +2495,13 @@ export function EditorViewport({
           ...(columnMarker ? { "--marker-column": String(columnMarker) } : {}),
         } as CSSProperties}
         onScroll={onScroll}
+        onWheel={(event) => {
+          // At the window's top or bottom the surface does not scroll, so no
+          // scroll event comes: slide from the wheel itself.
+          const surface = event.currentTarget;
+          if (event.deltaY < 0 && surface.scrollTop <= 0) maybeSlide("previous");
+          else if (event.deltaY > 0 && surface.scrollTop + surface.clientHeight >= surface.scrollHeight - 1) maybeSlide("next");
+        }}
         onContextMenu={(event) => {
           event.preventDefault();
           inputRef.current?.focus({ preventScroll: true });
@@ -2405,6 +2533,7 @@ export function EditorViewport({
             if (surface.scrollTop < maximum) {
               surface.scrollTop = Math.min(maximum, surface.scrollTop + rowHeight);
               setScrollTop(surface.scrollTop);
+              maybeSlide("next");
             } else {
               void loadDragPage("next");
             }
@@ -2412,6 +2541,7 @@ export function EditorViewport({
             if (surface.scrollTop > 0) {
               surface.scrollTop = Math.max(0, surface.scrollTop - rowHeight);
               setScrollTop(surface.scrollTop);
+              maybeSlide("previous");
             } else {
               void loadDragPage("previous");
             }
@@ -2840,15 +2970,6 @@ export function EditorViewport({
       </div> : null}
       </>}
       </div>
-      {!isMarkdownView && (pageHistory.length > 0 || snapshot.next) ? <div className="viewport-navigation"
-        style={{ right: showDocumentMap ? 130 : 18 }}>
-        <button type="button" disabled={pageHistory.length === 0} onClick={loadPrevious}>
-          <span aria-hidden="true">↑</span> Previous viewport
-        </button>
-        <button type="button" disabled={!snapshot.next} onClick={loadNext}>
-          Next viewport <span aria-hidden="true">↓</span>
-        </button>
-      </div> : null}
     </div>
   );
 }

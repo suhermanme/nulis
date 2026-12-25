@@ -121,7 +121,7 @@ Nulis is built to open files larger than memory, tens of gigabytes included.
 - Opening is immediate, because the file is not read into memory. Only the part on screen is read.
 - Scrolling, Go To, and the hexadecimal view work anywhere in the file.
 - Edits are stored separately from the original file and merged when you save, so typing in the middle of a huge file is as fast as in a small one.
-- The editor shows a large file one stretch at a time. The **↑ Previous viewport** and **Next viewport ↓** buttons at the bottom right of the editor, filled in the theme's accent color, move to the stretch before or after.
+- The editor reads a large file one stretch at a time, and loads the next or previous stretch as you scroll near it, so a file of any size scrolls as one continuous page. The document map on the right jumps anywhere in the file. (The hex view still pages with its **Previous bytes** and **Next bytes** buttons.)
 - Find and Replace All read the file in small pieces. **Count All** counts every match in the whole file, with progress and a **Cancel** button.
 
 A few features that need the whole document at once — the JSON, XML, YAML, and plist tools, for example — have size limits and tell you when a file is too large for them.

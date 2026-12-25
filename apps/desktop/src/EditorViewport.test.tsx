@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { useState } from "react";
-import type { DocumentSummary } from "./contracts";
+import type { DocumentSummary, ViewportSnapshot } from "./contracts";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { appendedClipboard, EditorViewport, formatDateTime } from "./EditorViewport";
 import { executeCommand, getDocumentMap, getMarkdownPreviewSource, getViewport, getViewportAt, getViewportLine } from "./ipc";
@@ -2245,4 +2245,85 @@ test("toggling a bookmark from the toolbar gives the editor focus back without s
 
   await waitFor(() => expect(focus).toHaveBeenCalled());
   for (const call of focus.mock.calls) expect(call[0]).toEqual({ preventScroll: true });
+});
+
+/** A bounded window of `count` ten-byte lines starting at `firstLine`. */
+function windowOf(firstLine: number, count: number, more: boolean): ViewportSnapshot {
+  const lines = Array.from({ length: count }, (_, index) => {
+    const number = firstLine + index;
+    const start = (number - 1) * 10;
+    return {
+      line: String(number), startByte: String(start), endByte: String(start + 10), text: `line ${number}`,
+      sourceByteWidths: Array.from(`line ${number}`, () => 1), continuation: false, truncated: false,
+    };
+  });
+  const last = firstLine + count;
+  const snapshot: ViewportSnapshot = {
+    documentId: "document-1", revision: "0", documentByteLen: "100000", encoding: "utf8",
+    lines, selections: [{ anchorByte: lines[0]?.startByte ?? "0", activeByte: lines[0]?.startByte ?? "0" }], bookmarks: [],
+  };
+  if (more) snapshot.next = { byteOffset: String((last - 1) * 10), line: String(last), lineContinuation: false };
+  return snapshot;
+}
+
+/** Renders a 10-row view over the first window; rows are 22 px. */
+async function renderSlidingView(first: ViewportSnapshot) {
+  const { container } = render(
+    <EditorViewport document={{ documentId: "document-1", name: "Long", byteLen: "100000", revision: "0", encoding: "utf8" }}
+      onDocumentChange={() => undefined} onStatus={() => undefined} />,
+  );
+  await screen.findByText(first.lines[0]?.text ?? "");
+  const surface = container.querySelector<HTMLElement>(".editor-surface");
+  if (!surface) throw new Error("no editor surface");
+  Object.defineProperties(surface, {
+    clientHeight: { configurable: true, value: 220 },
+    scrollHeight: { configurable: true, get: () => (container.querySelector<HTMLElement>(".virtual-lines")?.style.height
+      ? Number.parseFloat(container.querySelector<HTMLElement>(".virtual-lines")?.style.height ?? "0") : 0) },
+  });
+  const scrollTo = (top: number) => {
+    surface.scrollTop = top;
+    fireEvent.scroll(surface);
+  };
+  return { container, surface, scrollTo };
+}
+
+test("scrolling near the end of the window slides it forward without moving the text", async () => {
+  vi.mocked(getViewport).mockReset()
+    .mockResolvedValueOnce(windowOf(1, 100, true))
+    .mockResolvedValue(windowOf(72, 100, true));
+  const { surface, scrollTo } = await renderSlidingView(windowOf(1, 100, true));
+  // Row 82 (index 81) at the top, 18 px into it, with under 1.5 screens left.
+  scrollTo(81 * 22 + 18);
+  await waitFor(() => expect(getViewport).toHaveBeenLastCalledWith({
+    documentId: "document-1", startByte: "710", startLine: "72", lineContinuation: false, maxBytes: 32 * 1024,
+  }));
+  // Line 82 is now index 10 of the new window, at the same place on screen.
+  await waitFor(() => expect(surface.scrollTop).toBe(10 * 22 + 18));
+  expect(screen.getByText("line 82")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /next viewport/i })).toBeNull();
+  expect(screen.queryByRole("button", { name: /previous viewport/i })).toBeNull();
+});
+
+test("scrolling near the start of the window slides it back without moving the text", async () => {
+  vi.mocked(getViewport).mockReset().mockResolvedValue(windowOf(4001, 100, true));
+  vi.mocked(getViewportAt).mockReset().mockResolvedValue(windowOf(2361, 1700, true));
+  const { surface, scrollTo } = await renderSlidingView(windowOf(4001, 100, true));
+  scrollTo(1000);
+  expect(getViewportAt).not.toHaveBeenCalled();
+  // Row 4004 (index 3) at the top, 5 px into it, moving up.
+  scrollTo(3 * 22 + 5);
+  // Half a window before the first line's byte (40000).
+  await waitFor(() => expect(getViewportAt).toHaveBeenCalledWith({
+    documentId: "document-1", byteOffset: String(40000 - 16 * 1024), maxBytes: 32 * 1024,
+  }));
+  await waitFor(() => expect(surface.scrollTop).toBe((4004 - 2361) * 22 + 5));
+  expect(screen.getByText("line 4004")).toBeInTheDocument();
+});
+
+test("Page Down scrolls a screen instead of jumping to another window", async () => {
+  vi.mocked(getViewport).mockReset().mockResolvedValue(windowOf(1, 100, true));
+  const { surface } = await renderSlidingView(windowOf(1, 100, true));
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Long editor" }), { key: "PageDown" });
+  expect(surface.scrollTop).toBe(220 - 22);
+  expect(getViewport).toHaveBeenCalledTimes(1);
 });
