@@ -28,21 +28,26 @@ struct Walker<'a> {
     index: usize,
 }
 
+/// The tokens of a property list that matter: elements and non-blank text.
+/// Comments, instructions, the DOCTYPE, and blank text are left out.
+pub(crate) fn plist_tokens(text: &str) -> Result<Vec<XmlToken<'_>>, ToolError> {
+    Ok(tokenize_xml(text)?
+        .into_iter()
+        .filter(|token| match token.kind {
+            XmlKind::Comment | XmlKind::Instruction | XmlKind::Doctype => false,
+            XmlKind::Text => !text[token.start..token.end].trim().is_empty(),
+            _ => true,
+        })
+        .collect())
+}
+
 impl<'a> Walker<'a> {
-    fn new(text: &'a str) -> Result<Self, ToolError> {
-        let tokens = tokenize_xml(text)?
-            .into_iter()
-            .filter(|token| match token.kind {
-                XmlKind::Comment | XmlKind::Instruction | XmlKind::Doctype => false,
-                XmlKind::Text => !text[token.start..token.end].trim().is_empty(),
-                _ => true,
-            })
-            .collect();
-        Ok(Self {
+    fn new(text: &'a str, tokens: Vec<XmlToken<'a>>) -> Self {
+        Self {
             text,
             tokens,
             index: 0,
-        })
+        }
     }
 
     fn peek(&self) -> Option<XmlToken<'a>> {
@@ -295,7 +300,21 @@ fn is_plist_date(value: &str) -> bool {
 
 /// Checks that the text is a well-formed XML property list.
 pub(crate) fn validate_plist(text: &str) -> Result<(), ToolError> {
-    let mut walker = Walker::new(text)?;
+    validate_plist_tokens(text, plist_tokens(text)?).map(|_| ())
+}
+
+/// `validate_plist` over tokens from `plist_tokens`, handing them back, so
+/// Tree reads a property list in one pass.
+pub(crate) fn validate_plist_tokens<'a>(
+    text: &'a str,
+    tokens: Vec<XmlToken<'a>>,
+) -> Result<Vec<XmlToken<'a>>, ToolError> {
+    let mut walker = Walker::new(text, tokens);
+    walker_valid(text, &mut walker)?;
+    Ok(walker.tokens)
+}
+
+fn walker_valid(text: &str, walker: &mut Walker<'_>) -> Result<(), ToolError> {
     let Some(root) = walker.next() else {
         return fail("the document is empty", 0);
     };

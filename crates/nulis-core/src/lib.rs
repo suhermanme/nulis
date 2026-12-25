@@ -13,6 +13,7 @@ mod plist_tools;
 mod plugin_languages;
 mod print_jobs;
 mod script_host;
+mod structure;
 mod yaml_tools;
 use arguments::{
     AcceptCompletionArguments, AddBookmarksArguments, ApplyCompareChangeArguments,
@@ -71,6 +72,10 @@ pub use editor::{
     MAX_SELECTIONS, MAX_VIEWPORT_BYTES, MAX_WORKSPACE_SEARCH_FILES, MAX_WORKSPACE_SEARCH_RESULTS,
     PRINT_WINDOW_BYTES,
 };
+pub use editor::{
+    StructureCapability, StructureDetails, StructureFilterResult, StructureLocation, StructurePage,
+    StructureResolveResult, StructureRowView, StructureState,
+};
 pub use line_changes::{LineChange, LineChangeStatus};
 pub use nulis_automation::{
     AutomationError, MacroDefinition, MacroRunReport, MacroSummary, RecordedCommand,
@@ -106,13 +111,14 @@ pub use nulis_theme::{Theme, ThemeKind, ThemeRecord, THEME_SCHEMA_VERSION, THEME
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::sync::{Arc, Mutex};
+pub use structure::{PathStep, RowKind, StructureRow};
 
 use nulis_automation::{
     run_macro, run_script, MacroRecorder, MacroStore, ScriptCancellationToken, ScriptStore,
     CURRENT_REVISION_ARGUMENT,
 };
 
-pub const IPC_PROTOCOL_VERSION: u32 = 49;
+pub const IPC_PROTOCOL_VERSION: u32 = 50;
 pub const PRODUCT_NAME: &str = "Nulis";
 pub const APPLICATION_ID: &str = "com.nulis.editor";
 const MAX_SCRIPT_MESSAGES: usize = 100;

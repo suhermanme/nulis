@@ -1,9 +1,10 @@
-# Implementation tracker (M19–M55)
+# Implementation tracker (M19–M56)
 
-Authoritative progress and handover record for `IMPROVEMENT_PLAN.md` (M19–M30), `IMPROVEMENT_PLAN_2.md` (M31–M35), `IMPROVEMENT_PLAN_3.md` (M36–M40), `IMPROVEMENT_PLAN_4.md` (M41–M48), `THEME_IMPLEMENTATION_PLAN.md` (M49), and `IMPROVEMENT_PLAN_6.md` (M50–M55). Keep it in step with the repository; never mark work complete without the verification listed.
+Authoritative progress and handover record for `IMPROVEMENT_PLAN.md` (M19–M30), `IMPROVEMENT_PLAN_2.md` (M31–M35), `IMPROVEMENT_PLAN_3.md` (M36–M40), `IMPROVEMENT_PLAN_4.md` (M41–M48), `THEME_IMPLEMENTATION_PLAN.md` (M49), `IMPROVEMENT_PLAN_6.md` (M50–M55), and `IMPROVEMENT_PLAN_7.md` (M56–M59). Keep it in step with the repository; never mark work complete without the verification listed.
 
 ## Current state
 
+- **Plan 7 (M56–M59, Tree and Raw modes for plist and XML):** approved with changes on 2026-12-25 (ADR-0027). M56, the read-only Tree, was accepted by the owner after a manual check on 2026-12-25; branch `feat/structure-tree-m56` is in a pull request. The version is unchanged. IPC protocol **50**. M57 waits for the owner's approval. Details: the Plan 7 section below and `handover/M56_HANDOVER.md`.
 - **Current milestone:** M49 custom themes is complete and **released in Nulis 0.5.1** (2026-10-26, tag `v0.5.1`; the work merged to `main` on 2026-10-25 at `bcf62f4`, `feat/theme-customization` deleted): catalog write path, `theme.save`, Appearance panel, preview scoping, spec and handover, plus the two follow-ups below — readability reporting, and the removal of the **Apply theme colors** switch (IPC protocol **48**, from 47). The full boundary run over the follow-ups is CI's on this release, recorded in the Plan 5 section. Open: the manual checks in `archive/handover/M49_HANDOVER.md` (the owner's macOS check of the readability notice passed on 2026-10-25), Windows and Linux, and `brew audit --cask --online` on the bumped cask (the cask itself is at 0.5.1 with the published `.dmg` hash, `brew style` clean; the audit needs the local tap trusted, which is the owner's call on their machine). M48 complete (2026-10-24); Nulis 0.5.0. Plan 4 is complete on `main`. **To resume plan 4, read the "Plan 4" section below.** Plan 3 is complete and released in Nulis 0.4.0 (2026-10-23).
 - **Plan 6 (M50–M55, repository health):** approved 2026-10-26. M50–M52 complete, merged fast-forward to `main` on 2026-10-26 (CI run 40337132995 green on `8297b51`, all 12 jobs); not yet released (planned as 0.5.3). IPC protocol **49**. M53 complete, merged fast-forward to `main` on 2026-10-26 (CI run 40347009648 green on `bc82ceb`, all 12 jobs): `editor.rs` 8,504 → 2,406 lines and `lib.rs` 6,298 → 1,560, code moves only, public API identical. M54 complete, merged fast-forward to `main` on 2026-10-26 (CI run 40351693489 green on `2b8cbcb`, all 12 jobs after GitHub's macOS runner shortage cancelled one and it was re-run): `App.tsx` 3,025 → 2,589 and `EditorViewport.tsx` 2,978 → 2,790 lines, 262 tests unchanged; the owner's smoke run passed (Export to PDF keeps writing the Markdown source, by the owner's choice). M55 complete, merged to `main` through pull request #11 on 2026-10-26 (fast-forward to `38e47bf`; all 14 checks green, including the new Signed-off commits and Documentation links jobs): docs archive, a 2 KB `WORK_STATE.md`, README 34.8 → 24.4 KB with `docs/INSTALL.md`, `CONTRIBUTING.md`, issue forms and a sign-off check; the owner's four decisions (vulnerability reporting on, README kept at 24 KB, merge by pull request, link check in CI) are recorded in `handover/M55_HANDOVER.md`. Released in Nulis 0.5.3 (2026-10-27, tag `v0.5.3` on `aebc3ba`; CI run 40360634929, release run 40365326411; notes: `release-notes/v0.5.3.md`; the cask pins the published `.dmg`). Details: the Plan 6 section below.
 - **Unplanned fix (2026-10-27):** secondary windows (Settings, Find and Replace, Help, Lines Containing, Print Preview) opened about 1.5 s late on every system: the page's ready signal waited for an animation frame, which a hidden web view never runs. Fixed in `667dea1` with a regression test (CI run 40419841547 green); checked by the owner on macOS, Windows and Linux. Released in Nulis 0.5.4 (tag `v0.5.4`; notes: `release-notes/v0.5.4.md`).
@@ -46,6 +47,54 @@ Authoritative progress and handover record for `IMPROVEMENT_PLAN.md` (M19–M30)
 | M47 Optional LSP | Completed 2026-10-24 (manual rust-analyzer check pending) | `archive/handover/M47_HANDOVER.md` |
 | M48 External plugin readiness | Completed 2026-10-24 (manual app check pending) | `archive/handover/M48_HANDOVER.md` |
 | M49 Custom themes | Completed 2026-10-25; released in Nulis 0.5.1 (2026-10-26) — manual app checks pending | `archive/handover/M49_HANDOVER.md` |
+
+## Plan 7 (M56–M59) — Tree and Raw modes for plist and XML
+
+Plan: `IMPROVEMENT_PLAN_7.md`; decision: ADR-0027 in `DECISIONS.md`. The owner approved it with eight changes on 2026-12-25, and they are folded into the plan. The text stays the only source of truth, and Tree is a view of one revision.
+
+| Milestone | State |
+| --- | --- |
+| M56 Read-only tree for plist and XML | Accepted, 2026-12-25, branch `feat/structure-tree-m56` (pull request open) |
+| M57 Plist editing | Waiting for approval |
+| M58 XML editing | Planned |
+| M59 Binary plist, read-only Tree | Planned |
+
+### M56 — Read-only tree for plist and XML
+
+**Scope (as delivered):**
+- The `structure` capability: plist opens in Tree, XML in Raw.
+- A flat, non-recursive index in `nulis-core/src/structure/`, with limits of 8 MiB, 1,000,000 rows, 1,000 levels, 500 rows a page and 2,000 filter matches.
+- Six revision-checked read commands: `structure.state`, `.children`, `.locate`, `.filter`, `.resolve` and `.details`.
+- A lazily built cache, current revision only, dropped on close. No lock is held while parsing, and the revision is checked again before caching.
+- Windows-1252 offset mapping.
+- `view.toggleStructureMode` (**View ▸ Tree View**). IPC 49 → 50.
+- The session's optional `structureModes`, for explicit choices only.
+- In the interface:
+  - A virtualized `treegrid` with keyboard, filter, Copy Value and Copy Path, and Show in Raw.
+  - Temporary Raw for every reveal path in plan §4.7, with requests delivered after the text editor mounts and held until its first viewport.
+  - Commands that change raw text are off while Tree shows ("Switch to Raw") in native and in-app menus, the palette, the toolbar and shortcuts; Find Next and F3 from Tree repeat the last search.
+  - Expanded rows found again by key or by certain position after a Raw edit; the rest collapse.
+  - Per-document modes, so two panes switch together.
+- Not in the plan: a pre-existing O(n²) in `format_tools::tokenize_xml` was fixed in its own commit before M56. Each text run and comment was searched to the end of the document, and Tree took 700 s on an 8 MiB plist before the fix; Validate and Beautify gain too.
+
+**Result (2026-12-25, macOS, after the owner's M56 review):**
+- `cargo fmt --all --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings`: clean.
+- `cargo test --workspace --locked`: 499 passed, 0 failed, 2 ignored (the measurements).
+- `npm run lint` and `npm run typecheck`: clean.
+- Vitest: desktop 31 files, 310 tests (285 before M56); SDK 1 file, 2 tests.
+- `frontend:build`: green, with Vite's existing chunk-size warning.
+- Link check: 0 broken links.
+- Measurements, release build, building the tree (rows now 52 bytes with `u32` spans; plist validated and indexed in one tokenizer pass):
+  - 7.94 MiB plist, 265,532 rows: 42–43 ms; peak footprint 14.1 → 97.7 MB.
+  - 7.94 MiB XML, 553,742 rows: 38–39 ms; peak 14.8 → 113.3 MB.
+  - 989,001 rows: 22–24 ms; peak 10.4 → 120.5 MB.
+  - The plist index keeps 14.9 MB of tables plus its text.
+- No change to document bytes, revision or dirty state (tested in the core and in Vitest).
+- Manual check: the owner tested the build by hand on macOS (large, over-limit, deep, broken and edge-case samples) and accepted M56 on 2026-12-25.
+- Stale tree fix (review of pull request #40): a reload now continues the revision; an encoding change or a tree-kind change starts a new revision; the cached tree is keyed by revision, kind and encoding and is cached only under the sessions lock; Tree reads again on encoding and language changes; one ellipsis. Rust 505 passed; Vitest desktop 314. See "Stale tree fix" in the handover.
+- Open: Windows and Linux by hand, screen readers.
+
+Details: `handover/M56_HANDOVER.md`.
 
 ## Plan 6 (M50–M55) — repository health
 

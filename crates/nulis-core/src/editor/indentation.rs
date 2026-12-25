@@ -446,7 +446,18 @@ impl DocumentManager {
 
     /// Re-resolves what depends on the language and settings.
     pub(super) fn refresh_language_state(&self, session: &mut EditorSession) {
+        let tree_kind = |capabilities: &crate::DocumentCapabilities| {
+            capabilities
+                .structure
+                .as_ref()
+                .map(|structure| structure.kind.clone())
+        };
+        let before = tree_kind(&session.capabilities);
         session.capabilities = self.document_capabilities(&session.language_id);
+        if tree_kind(&session.capabilities) != before {
+            // Tree reads the same bytes as another kind: requests made before are stale.
+            session.document.advance_revision();
+        }
         session.indentation =
             self.document_indentation(&session.language_id, session.detected_indent);
     }

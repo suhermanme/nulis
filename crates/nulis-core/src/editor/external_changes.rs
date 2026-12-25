@@ -37,13 +37,35 @@ pub struct ExternalChange {
 
 /// A freshly opened local file: its document, fingerprint, and edit store.
 pub(super) struct OpenedSource {
-    pub document: Document,
+    source: FileSource,
+    additions: DiskAppendStore,
     pub fingerprint: Option<FileFingerprint>,
     pub additions_path: PathBuf,
 }
 
+impl OpenedSource {
+    /// The document over the opened file, starting at `revision`. A reload
+    /// continues past the old revision, so a request made before it is
+    /// refused as stale instead of matching the new file.
+    pub(super) fn into_document(
+        self,
+        revision: u64,
+    ) -> (Document, Option<FileFingerprint>, PathBuf) {
+        let table = PieceTable::rebased(
+            std::sync::Arc::new(self.source),
+            Box::new(self.additions),
+            revision,
+        );
+        (
+            Document::new(table, DEFAULT_HISTORY_BUDGET),
+            self.fingerprint,
+            self.additions_path,
+        )
+    }
+}
+
 impl DocumentManager {
-    /// Opens `path` as a disk-backed document without reading its content.
+    /// Opens `path` as a disk-backed file without reading its content.
     pub(super) fn open_source(&self, path: &Path) -> Result<OpenedSource, EditorError> {
         let fingerprint_before = fingerprint(path).map_err(|error| EditorError::io(&error))?;
         let source = FileSource::open(path).map_err(|error| EditorError::io(&error))?;
@@ -69,10 +91,8 @@ impl DocumentManager {
             }
         };
         Ok(OpenedSource {
-            document: Document::new(
-                PieceTable::new(std::sync::Arc::new(source), Box::new(additions)),
-                DEFAULT_HISTORY_BUDGET,
-            ),
+            source,
+            additions,
             fingerprint: source_fingerprint,
             additions_path,
         })
@@ -177,14 +197,17 @@ impl DocumentManager {
             let _ = fs::remove_file(&opened.additions_path);
             return Err(EditorError::UnknownDocument(document_id.clone()));
         };
-        let len = opened.document.table().len();
+        // Never reuse a revision: the reloaded text is a new revision of this document.
+        let revision = session.document.table().revision().wrapping_add(1);
+        let (document, source_fingerprint, additions_path) = opened.into_document(revision);
+        let len = document.table().len();
         let read_only = session.document.is_read_only();
-        let old_additions = session.additions_path.replace(opened.additions_path);
-        session.document = opened.document;
+        let old_additions = session.additions_path.replace(additions_path);
+        session.document = document;
         if read_only {
             session.document.set_read_only(true);
         }
-        session.source_fingerprint = opened.fingerprint;
+        session.source_fingerprint = source_fingerprint;
         let clamp = |offset: u64| offset.min(len);
         session.selections = session
             .selections

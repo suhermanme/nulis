@@ -98,7 +98,7 @@ Each change is asked about once. To reload at any time, choose **File ▸ Reload
 
 Nulis runs as a single copy. Starting it again while it is open brings the existing window to the front instead of opening a second one, so two copies never compete over the same session and recovery data.
 
-When you quit, Nulis remembers the open files, the tabs and workspaces with their pane layout, the opened folder, and the side bar. They are restored at the next start. A file that no longer exists is skipped, and the status bar says how many could not be restored.
+When you quit, Nulis remembers the open files, the tabs and workspaces with their pane layout, the opened folder, the side bar, and the **Tree | Raw** choice you made for a property list or XML file. They are restored at the next start. A file that no longer exists is skipped, and the status bar says how many could not be restored.
 
 While you work, Nulis records unsaved edits of local and untitled documents shortly after you make them. If the application or the computer stops unexpectedly, the next start offers to **recover** each document that had unsaved work, including untitled ones. You can restore or discard each one. A recovered document counts as unsaved until you save it.
 
@@ -558,6 +558,31 @@ Details worth knowing:
 - **plist** validation checks that the file is well-formed XML and a correct property list: one value inside `<plist>`, a `<key>` before every value in a `<dict>` and no key twice, only property-list elements, and values that read as their type: whole numbers in `<integer>` (up to 64 bits, `0x` hex allowed), numbers in `<real>`, dates such as `2026-10-20T09:14:02Z` in `<date>`, Base64 in `<data>`, and empty `<true/>` and `<false/>`. plist Beautify is the XML one. Binary property lists (`bplist00`) are not text and are not checked.
 - The tools work on documents up to 8 MiB.
 
+### Tree view for property lists and XML
+
+A property list (`.plist`) or XML document can also be shown as a **Tree**: one row per value, element, or attribute. Switch with **Tree | Raw** at the left of the editor toolbar, or choose **View ▸ Tree View** (*Switch Between Tree and Raw* in the command palette). A property list opens in Tree and XML opens in Raw; whichever you pick for a file is remembered for it in the session. Tree only shows the document: it never changes the text, and edits are made in Raw.
+
+| Kind | Rows |
+| --- | --- |
+| Property list | **Key**, **Type**, and **Value** for every value. Array items show their position (`0`, `1`, …); dictionaries and arrays show how many items they hold. |
+| XML | Elements, with their attributes (`@lang`) and simple text as children. Names keep their namespace prefixes as written. Comments, CDATA sections, processing instructions, and the DOCTYPE are rows of their own. An element that mixes text and child elements is shown read-only. |
+
+| Action | How |
+| --- | --- |
+| Move between rows | **↑** and **↓**, **Page Up** and **Page Down**, **Home** and **End**. |
+| Expand or collapse | **→** expands a row or moves to its first child; **←** collapses it or moves to its parent. Double-click or click the arrow also works. |
+| Find rows | Type in **Filter keys and values**. Every row is searched, not only the expanded ones; matching rows are listed with the rows above them, up to 2,000 matches. **Enter** shows the selected match in the full tree; **Escape** clears the filter. |
+| Copy | Right-click a row (or **Shift F10**) for **Copy Value** and **Copy Path**. A path is a JSON Pointer for a property list (`/CFBundleIcons/0`) and an XPath for XML (`/page/title[2]/@lang`). **Ctrl/⌘ C** copies the value. |
+| See the text | **Show in Raw** in the row menu or the Tree toolbar puts the caret at the row in the text. |
+
+Tree is for reading. Commands that change the text by line, selection or caret are switched off while Tree shows, because the text they would change is not on screen: the Format menu's line, case, indentation, comment, sorting, number and column commands, line ending conversion, Delete Bookmarked Lines, Toggle Bookmark, Paste from History, and the like. Menus and the toolbar show them disabled, and the command palette marks them **Switch to Raw**. Click **Raw** to use them.
+
+Everything that shows a place in the text switches the document to Raw for the moment and then runs: Find and Replace from the Find window, Find in Files results, bookmarks, Problems, Go to Line and the other Go commands, Show in Raw, Beautify and Minify, and a Validate that finds a problem. Find Next and Find Previous (F3 and Shift+F3) repeat your last search from the selected row; if you have not searched yet, they open Find. Click **Tree** to go back; that temporary switch is not remembered. Undo, Redo, Save, Reload, Validate, Print and Export to PDF, View As, Read-Only mode, and the hexadecimal editor work from Tree as well.
+
+Switching keeps your place: going to Raw puts the caret at the selected row, and going to Tree selects the row at the caret with the rows above it expanded. After an edit in Raw, Tree reads the document again and keeps rows expanded where it can tell they are the same: a dictionary entry by its key, an array item or element by its position when the number of items around it has not changed. A row it is not sure about is collapsed.
+
+When the document cannot be read as a tree (it has an error, is larger than 8 MiB, has more than 1,000,000 rows, or is nested more than 1,000 levels deep), it opens in Raw with the caret at the problem and the status bar says why. If an edit in Raw breaks a document while another pane shows it as a Tree, that pane shows the reason and **Show in Raw** instead. Binary property lists still open read-only in the hexadecimal editor. Tree never loads external entities or files named in a DOCTYPE; an entity the document defines itself is shown as written.
+
 ### Hexadecimal editor
 
 Click the hexadecimal button at the right of the tab strip (or run *Toggle Text / Hex Editor*) to see the focused file as bytes: offsets on the left, hexadecimal values in the middle, and text on the right. Selecting in one column selects the same bytes in the other. You can type over bytes, and undo and redo work as in the text view.
@@ -727,6 +752,7 @@ Nulis keeps every operation bounded so that it stays responsive. The limits you 
 | Panes in one workspace | 16, nested at most 6 levels deep |
 | Workspace name | 80 characters |
 | JSON, XML, YAML, and plist tools | Documents up to 8 MiB |
+| Tree view | Documents up to 8 MiB, 1,000,000 rows, and 1,000 levels deep; values show their first 200 characters (Copy Value copies up to 1 MiB); the filter lists up to 2,000 matches |
 | One regular-expression match | 1 MiB |
 | Carets or selections | 1,024 |
 | Bookmarks per document | 1,024 |

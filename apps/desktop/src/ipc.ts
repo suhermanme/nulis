@@ -142,6 +142,11 @@ export function setToolsMenu(tools: { validate?: string; beautify?: string; mini
   return invoke<void>("set_tools_menu", { tools });
 }
 
+/** Switches native menu commands off, and the ones switched off before back on. */
+export function setDisabledCommands(commands: string[]): Promise<void> {
+  return invoke<void>("set_disabled_commands", { commands });
+}
+
 /** Opens the separate Find and Replace window, or brings it forward. */
 /** Tells the shell this secondary window has drawn its themed page, so it may be shown. */
 export function windowReady(): Promise<void> {

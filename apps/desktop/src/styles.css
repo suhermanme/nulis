@@ -634,6 +634,43 @@ kbd { padding: 2px 6px; border: 1px solid #373e48; border-radius: 4px; color: #b
 }
 .editor-mode[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 
+.command-palette .palette-results button.unavailable span { color: var(--muted); }
+/* Tree mode (ADR-0027): rows of a property list or XML document. Theme tokens only. */
+.structure-stage { position: relative; display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--editor-bg); color: var(--editor-fg); }
+.structure-toolbar .structure-filter { width: 220px; height: 25px; padding: 0 8px; border: 1px solid var(--input-border); border-radius: 4px; color: var(--ui-text); background: var(--input-bg); font: inherit; font-size: 12px; }
+.structure-toolbar .structure-filter:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
+.structure-count { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.structure-toolbar-spacer { flex: 1; }
+.structure-header, .structure-row { display: grid; grid-template-columns: minmax(180px, 38%) 110px minmax(0, 1fr); align-items: center; }
+.structure-header { min-height: 24px; padding: 0 8px; border-bottom: 1px solid var(--border); color: var(--muted); background: var(--editor-gutter); font-size: 11px; }
+.structure-header span { padding-left: 6px; }
+.structure-grid { position: relative; flex: 1; min-height: 0; overflow: auto; outline: none; font-family: var(--editor-font-family); font-size: var(--editor-font-size); }
+.structure-grid:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
+.structure-spacer { position: relative; min-width: 100%; }
+.structure-row { position: absolute; right: 0; left: 0; padding: 0 8px; white-space: nowrap; cursor: default; }
+.structure-row > span { overflow: hidden; text-overflow: ellipsis; }
+.structure-row:hover { background: var(--editor-current-line); }
+.structure-row.selected { background: var(--editor-selection); }
+.structure-grid:focus .structure-row.selected { box-shadow: inset 2px 0 0 var(--editor-focus); }
+.structure-row.matched .structure-key, .structure-row.matched .structure-value { color: var(--accent-strong); }
+.structure-row.loading { color: var(--muted); font-style: italic; }
+.structure-row.read-only .structure-value { color: var(--muted); }
+.structure-key { display: flex; align-items: center; gap: 2px; color: var(--syntax-property); }
+.structure-index { color: var(--editor-line-number); }
+.structure-expander { display: inline-flex; flex: 0 0 16px; justify-content: center; color: var(--icon); transition: transform 80ms ease-out; }
+.structure-expander.open { transform: rotate(90deg); }
+.structure-expander.leaf { visibility: hidden; }
+.structure-type { padding-left: 6px; color: var(--muted); font-family: inherit; }
+.structure-value { padding-left: 6px; color: var(--syntax-string); }
+.structure-value.kind-integer, .structure-value.kind-real { color: var(--syntax-number); }
+.structure-value.kind-boolean { color: var(--syntax-keyword); }
+.structure-value.kind-date, .structure-value.kind-data { color: var(--syntax-type); }
+.structure-value.kind-dictionary, .structure-value.kind-array, .structure-value.kind-element { color: var(--muted); }
+.structure-value.kind-comment, .structure-value.kind-instruction, .structure-value.kind-doctype { color: var(--syntax-comment); }
+.structure-unavailable { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 18px; color: var(--ui-text); }
+.structure-unavailable p { margin: 0; }
+.structure-unavailable button { height: 26px; padding: 0 12px; border: 1px solid var(--border); border-radius: 4px; color: var(--ui-text); background: var(--raised); cursor: pointer; }
+@media (prefers-reduced-motion: reduce) { .structure-expander { transition: none; } }
 .hex-stage { position: relative; display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--editor-bg); }
 .hex-toolbar {
   display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 5px 8px;

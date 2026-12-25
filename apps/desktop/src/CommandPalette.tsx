@@ -26,9 +26,11 @@ export function useCommandPalette({ commands, tools, toolAvailable }: {
 }
 
 /** The palette dialog: a search box over the matching commands. */
-export function CommandPalette({ palette, onRun }: {
+export function CommandPalette({ palette, onRun, disabledReason }: {
   palette: ReturnType<typeof useCommandPalette>;
   onRun: (command: CommandDescriptor) => Promise<void>;
+  /** Why a command is off right now ("Switch to Raw"), or nothing when it can run. */
+  disabledReason?: (commandId: string) => string | undefined;
 }) {
   const { setPaletteOpen, paletteQuery, setPaletteQuery, paletteIndex, setPaletteIndex, paletteCommands } = palette;
   return <div className="palette-backdrop" role="presentation"
@@ -39,16 +41,21 @@ export function CommandPalette({ palette, onRun }: {
         onKeyDown={(event) => {
           if (event.key === "ArrowDown") { event.preventDefault(); setPaletteIndex((index) => Math.min(index + 1, paletteCommands.length - 1)); }
           if (event.key === "ArrowUp") { event.preventDefault(); setPaletteIndex((index) => Math.max(index - 1, 0)); }
-          if (event.key === "Enter" && paletteCommands[paletteIndex]) { event.preventDefault(); void onRun(paletteCommands[paletteIndex]); }
+          const chosen = paletteCommands[paletteIndex];
+          if (event.key === "Enter" && chosen && !disabledReason?.(chosen.id)) { event.preventDefault(); void onRun(chosen); }
           if (event.key === "Escape") setPaletteOpen(false);
         }} />
       <div className="palette-results" role="listbox" aria-label="Commands">
-        {paletteCommands.map((command, index) => <button type="button" role="option"
-          aria-selected={index === paletteIndex} className={index === paletteIndex ? "selected" : ""}
-          key={command.id} onMouseEnter={() => setPaletteIndex(index)}
-          onClick={() => void onRun(command)}>
-          <span>{command.title}</span><small>{command.category}</small>
-        </button>)}
+        {paletteCommands.map((command, index) => {
+          const reason = disabledReason?.(command.id);
+          return <button type="button" role="option"
+            aria-selected={index === paletteIndex} aria-disabled={reason ? true : undefined}
+            className={`${index === paletteIndex ? "selected" : ""}${reason ? " unavailable" : ""}`}
+            key={command.id} onMouseEnter={() => setPaletteIndex(index)}
+            onClick={() => { if (!reason) void onRun(command); }}>
+            <span>{command.title}</span><small>{reason ?? command.category}</small>
+          </button>;
+        })}
         {paletteCommands.length === 0 ? <p>No matching commands</p> : null}
       </div>
     </section>

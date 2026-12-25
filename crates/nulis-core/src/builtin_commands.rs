@@ -397,6 +397,11 @@ pub(super) const WORKBENCH_ACTIONS: &[(&str, &str, &str)] = &[
         "Show/Hide Line Change Indicators",
         "View",
     ),
+    (
+        "view.toggleStructureMode",
+        "Switch Between Tree and Raw",
+        "View",
+    ),
     ("view.toggleWordWrap", "Toggle Word Wrap", "View"),
     ("view.toggleWhitespace", "Show/Hide Whitespace", "View"),
     ("view.toggleLineEndings", "Show/Hide Line Endings", "View"),
@@ -1703,6 +1708,179 @@ fn register_language_server_commands(
         .expect("built-in command is unique");
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StructureChildrenArguments {
+    #[serde(with = "crate::editor::decimal_u64")]
+    expected_revision: u64,
+    /// The row whose children to list; absent for the top rows.
+    #[serde(default)]
+    parent: Option<u32>,
+    #[serde(default)]
+    offset: usize,
+    #[serde(default = "default_structure_page")]
+    limit: usize,
+}
+
+const fn default_structure_page() -> usize {
+    crate::structure::MAX_PAGE_ROWS
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StructureLocateArguments {
+    #[serde(with = "crate::editor::decimal_u64")]
+    expected_revision: u64,
+    #[serde(with = "crate::editor::decimal_u64")]
+    byte_offset: u64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StructureFilterArguments {
+    #[serde(with = "crate::editor::decimal_u64")]
+    expected_revision: u64,
+    query: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StructureRowArguments {
+    #[serde(with = "crate::editor::decimal_u64")]
+    expected_revision: u64,
+    row: u32,
+}
+
+/// The most paths one resolve request may carry.
+const MAX_RESOLVE_PATHS: usize = 4_096;
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StructureResolveArguments {
+    #[serde(with = "crate::editor::decimal_u64")]
+    expected_revision: u64,
+    paths: Vec<Vec<crate::structure::PathStep>>,
+}
+
+/// Tree mode: the structure of a property list or XML document, read in pages.
+/// None of these changes the document.
+fn register_structure_commands(commands: &mut CommandRegistry, documents: &Arc<DocumentManager>) {
+    let manager = Arc::clone(documents);
+    commands
+        .register(
+            CommandDescriptor::new("structure.state", "Tree View State", "Editor")
+                .expect("built-in command ID is valid"),
+            move |context, _arguments| {
+                let document_id = context_document(&context)?;
+                let state = manager
+                    .structure_state(&document_id)
+                    .map_err(|error| editor_command_error(&error))?;
+                serde_json::to_value(state).map_err(|error| serialization_command_error(&error))
+            },
+        )
+        .expect("built-in command is unique");
+    let manager = Arc::clone(documents);
+    commands
+        .register(
+            CommandDescriptor::new("structure.children", "Tree View Rows", "Editor")
+                .expect("built-in command ID is valid"),
+            move |context, arguments| {
+                let document_id = context_document(&context)?;
+                let arguments: StructureChildrenArguments = parse_arguments(arguments)?;
+                let page = manager
+                    .structure_children(
+                        &document_id,
+                        arguments.expected_revision,
+                        arguments.parent,
+                        arguments.offset,
+                        arguments.limit,
+                    )
+                    .map_err(|error| editor_command_error(&error))?;
+                serde_json::to_value(page).map_err(|error| serialization_command_error(&error))
+            },
+        )
+        .expect("built-in command is unique");
+    let manager = Arc::clone(documents);
+    commands
+        .register(
+            CommandDescriptor::new("structure.locate", "Tree View Row at Offset", "Editor")
+                .expect("built-in command ID is valid"),
+            move |context, arguments| {
+                let document_id = context_document(&context)?;
+                let arguments: StructureLocateArguments = parse_arguments(arguments)?;
+                let location = manager
+                    .structure_locate(
+                        &document_id,
+                        arguments.expected_revision,
+                        arguments.byte_offset,
+                    )
+                    .map_err(|error| editor_command_error(&error))?;
+                serde_json::to_value(location).map_err(|error| serialization_command_error(&error))
+            },
+        )
+        .expect("built-in command is unique");
+}
+
+/// Tree mode's filter, row details and path lookups. None changes the document.
+fn register_structure_lookup_commands(
+    commands: &mut CommandRegistry,
+    documents: &Arc<DocumentManager>,
+) {
+    let manager = Arc::clone(documents);
+    commands
+        .register(
+            CommandDescriptor::new("structure.filter", "Filter Tree View", "Editor")
+                .expect("built-in command ID is valid"),
+            move |context, arguments| {
+                let document_id = context_document(&context)?;
+                let arguments: StructureFilterArguments = parse_arguments(arguments)?;
+                let result = manager
+                    .structure_filter(&document_id, arguments.expected_revision, &arguments.query)
+                    .map_err(|error| editor_command_error(&error))?;
+                serde_json::to_value(result).map_err(|error| serialization_command_error(&error))
+            },
+        )
+        .expect("built-in command is unique");
+    let manager = Arc::clone(documents);
+    commands
+        .register(
+            CommandDescriptor::new("structure.details", "Tree View Row Details", "Editor")
+                .expect("built-in command ID is valid"),
+            move |context, arguments| {
+                let document_id = context_document(&context)?;
+                let arguments: StructureRowArguments = parse_arguments(arguments)?;
+                let details = manager
+                    .structure_details(&document_id, arguments.expected_revision, arguments.row)
+                    .map_err(|error| editor_command_error(&error))?;
+                serde_json::to_value(details).map_err(|error| serialization_command_error(&error))
+            },
+        )
+        .expect("built-in command is unique");
+    let manager = Arc::clone(documents);
+    commands
+        .register(
+            CommandDescriptor::new("structure.resolve", "Find Tree View Rows Again", "Editor")
+                .expect("built-in command ID is valid"),
+            move |context, arguments| {
+                let document_id = context_document(&context)?;
+                let arguments: StructureResolveArguments = parse_arguments(arguments)?;
+                if arguments.paths.len() > MAX_RESOLVE_PATHS
+                    || arguments
+                        .paths
+                        .iter()
+                        .any(|path| path.len() > crate::structure::MAX_DEPTH + 1)
+                {
+                    return Err(CommandError::Failed("too many rows to find again".into()));
+                }
+                let result = manager
+                    .structure_resolve(&document_id, arguments.expected_revision, &arguments.paths)
+                    .map_err(|error| editor_command_error(&error))?;
+                serde_json::to_value(result).map_err(|error| serialization_command_error(&error))
+            },
+        )
+        .expect("built-in command is unique");
+}
+
 /// Suggestions for the word at the caret, and accepting one.
 fn register_completion_commands(commands: &mut CommandRegistry, documents: &Arc<DocumentManager>) {
     let manager = Arc::clone(documents);
@@ -1796,6 +1974,8 @@ fn register_text_transfer_commands(
         .expect("built-in command is unique");
 
     register_completion_commands(commands, documents);
+    register_structure_commands(commands, documents);
+    register_structure_lookup_commands(commands, documents);
     register_language_server_commands(commands, documents);
 
     for (id, title, tab) in [

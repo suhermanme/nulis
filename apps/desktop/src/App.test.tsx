@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -11,7 +11,7 @@ import { App } from "./App";
 import type { CustomizationDocument, ExecuteCommandRequest, WorkbenchSession } from "./contracts";
 import {
   closeWindowAfterSave, executeCommand, listCommands, openFindWindow, openHelpWindow, openPrintWindow, openResultsWindow, openSettingsWindow,
-  setToolsMenu, takeLaunchPaths,
+  setDisabledCommands, setToolsMenu, takeLaunchPaths,
 } from "./ipc";
 import { DEFAULT_EDITOR_PREFERENCES } from "./preferences";
 import {
@@ -55,6 +55,7 @@ vi.mock("./ipc", () => ({
   openPrintWindow: vi.fn().mockResolvedValue(undefined),
   takeLaunchPaths: vi.fn().mockResolvedValue([]),
   setToolsMenu: vi.fn().mockResolvedValue(undefined),
+  setDisabledCommands: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
@@ -73,7 +74,9 @@ vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: vi.fn(() => ({
 
 vi.mock("./EditorViewport", () => ({
   EditorViewport: ({ document, showLineChanges, searchRequest, onCaret, onToggleReadOnly, onOpenFind, editorAction,
-    wordWrap, showWhitespace, showLineEndings, showLineNumbers, columnMarker, lineHeight, onClipboardText, insertRequest }: {
+    wordWrap, showWhitespace, showLineEndings, showLineNumbers, columnMarker, lineHeight, onClipboardText, insertRequest,
+    structureMode, onChooseStructureMode }: {
+    structureMode?: "tree" | "raw"; onChooseStructureMode?: (mode: "tree" | "raw") => void;
     document: { name: string; readOnly?: boolean }; showLineChanges?: boolean; searchRequest?: object;
     editorAction?: { action: string }; wordWrap?: boolean; showWhitespace?: boolean; showLineEndings?: boolean;
     showLineNumbers?: boolean; columnMarker?: number; lineHeight?: number;
@@ -89,6 +92,7 @@ vi.mock("./EditorViewport", () => ({
         {document.name} editor</div>
       <button type="button" onClick={() => onCaret?.({ line: "1234", column: 7, carets: 1, selectedBytes: "0", codePoint: 0xe9 })}>Move caret in {document.name}</button>
       <button type="button" onClick={() => onToggleReadOnly?.()}>Editor mode of {document.name}: {document.readOnly ? "read-only" : "edit"}</button>
+      {structureMode ? <button type="button" onClick={() => onChooseStructureMode?.("tree")}>Tree for {document.name}</button> : null}
       <button type="button" onClick={() => onClipboardText?.(`copied from ${document.name}\nsecond line`)}>Copy in {document.name}</button>
       <textarea aria-label={`Keys in ${document.name}`} onKeyDown={(event) => {
         // Like the real editor: it undoes on Primary Z itself and marks the key handled.
@@ -100,6 +104,27 @@ vi.mock("./EditorViewport", () => ({
       </> : null}
     </div>
   ),
+}));
+
+// Tree reads rows from the core; here it only offers the calls it makes to the workbench.
+vi.mock("./StructureView", () => ({
+  StructureView: ({ document, onChooseMode, onShowInRaw, onUnavailable, onFindNext }: {
+    document: { name: string };
+    onFindNext?: (previous: boolean) => void;
+    onChooseMode: (mode: "tree" | "raw") => void;
+    onShowInRaw: (byte: string) => void;
+    onUnavailable: (unavailable: { reason: string; problemByte?: string }) => void;
+  }) => {
+    if (document.name.startsWith("Broken")) {
+      queueMicrotask(() => onUnavailable({ reason: "line 3: the dictionary is never closed", problemByte: "42" }));
+    }
+    return <div>
+      <div>{document.name} tree</div>
+      <button type="button" onClick={() => onChooseMode("raw")}>Raw for {document.name}</button>
+      <button type="button" onClick={() => onShowInRaw("17")}>Show row of {document.name} in Raw</button>
+      <button type="button" onClick={() => onFindNext?.(false)}>F3 in {document.name} tree</button>
+    </div>;
+  },
 }));
 
 vi.mock("./HexViewport", () => ({
@@ -2959,4 +2984,183 @@ test("the panel reads with the editor's face, size and zoom", async () => {
   // The workbench hands over the editor's line spacing as it stands; tightening it to
   // the band a terminal can use is the panel's own rule (see TerminalPanel).
   expect(panel()).toHaveAttribute("data-line-height", String(DEFAULT_EDITOR_PREFERENCES.lineHeight));
+});
+
+describe("Tree and Raw", () => {
+  const plist = (name: string, revision = "0") => ({
+    documentId: "document-1", name, byteLen: "60", revision, encoding: "utf8", languageId: "plist",
+    sourcePath: `/tmp/${name}`, capabilities: { validate: "plist", structure: { kind: "plist", defaultMode: "tree" } },
+  });
+  const xml = (name: string) => ({
+    documentId: "document-2", name, byteLen: "60", revision: "0", encoding: "utf8", languageId: "xml",
+    sourcePath: `/tmp/${name}`, capabilities: { validate: "XML", structure: { kind: "xml", defaultMode: "raw" } },
+  });
+  const lastSave = () => saveRequests().at(-1);
+  const savedAfter = async (check: (session: WorkbenchSession | undefined) => void) => {
+    await waitFor(() => check(lastSave()), { timeout: 2000 });
+  };
+
+  test("a property list opens in Tree and XML in Raw; only an explicit choice is saved", async () => {
+    responses["file.new"] = [plist("Info.plist"), xml("feed.xml")];
+    render(<App />);
+    await screen.findByText("Nulis 0.1.0");
+    fireEvent.click(screen.getByRole("button", { name: "New text file" }));
+    expect(await screen.findByText("Info.plist tree")).toBeInTheDocument();
+    await savedAfter((session) => expect(session?.documents).toContain("path:/tmp/Info.plist"));
+    expect(lastSave()?.structureModes).toBeUndefined();
+
+    fireEvent.click(screen.getByRole("button", { name: "New tab" }));
+    expect(await screen.findByText("feed.xml editor")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Tree for feed.xml" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Info.plist" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Raw for Info.plist" }));
+    expect(await screen.findByText("Info.plist editor")).toBeInTheDocument();
+    await savedAfter((session) => expect(session?.structureModes).toEqual({ "path:/tmp/Info.plist": "raw" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Tree for Info.plist" }));
+    expect(await screen.findByText("Info.plist tree")).toBeInTheDocument();
+    await savedAfter((session) => expect(session?.structureModes).toEqual({ "path:/tmp/Info.plist": "tree" }));
+  });
+
+  test("Show in Raw is temporary: it is not saved and Tree comes back with a click", async () => {
+    responses["file.new"] = [plist("Info.plist")];
+    render(<App />);
+    await screen.findByText("Nulis 0.1.0");
+    fireEvent.click(screen.getByRole("button", { name: "New text file" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Show row of Info.plist in Raw" }));
+    expect(await screen.findByText("Info.plist editor")).toBeInTheDocument();
+    expect(executeCommand).toHaveBeenCalledWith({
+      id: "editor.setSelections", context: { windowId: "main", documentId: "document-1" },
+      arguments: { selections: [{ anchorByte: "17", activeByte: "17" }] },
+    });
+    await settle();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(saveRequests().some((session) => session.structureModes)).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Tree for Info.plist" }));
+    expect(await screen.findByText("Info.plist tree")).toBeInTheDocument();
+  });
+
+  test("a document Tree cannot read opens in Raw at the problem, with the reason", async () => {
+    responses["file.new"] = [plist("Broken.plist")];
+    render(<App />);
+    await screen.findByText("Nulis 0.1.0");
+    fireEvent.click(screen.getByRole("button", { name: "New text file" }));
+    expect(await screen.findByText("Broken.plist editor")).toBeInTheDocument();
+    expect(screen.getByText("Tree is unavailable: line 3: the dictionary is never closed")).toBeInTheDocument();
+    expect(executeCommand).toHaveBeenCalledWith({
+      id: "editor.setSelections", context: { windowId: "main", documentId: "document-1" },
+      arguments: { selections: [{ anchorByte: "42", activeByte: "42" }] },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(saveRequests().some((session) => session.structureModes)).toBe(false);
+  });
+
+  test("while Tree shows, commands that change the text are off and say Switch to Raw", async () => {
+    vi.mocked(isTauri).mockReturnValue(true);
+    vi.mocked(setDisabledCommands).mockClear();
+    vi.mocked(listCommands).mockResolvedValueOnce([
+      { id: "file.new", title: "New Text File", category: "File" },
+      { id: "format.sortAscending", title: "Sort Lines Ascending", category: "Format" },
+      { id: "search.goToLine", title: "Go to Line", category: "Search" },
+    ]);
+    responses["file.new"] = [plist("Info.plist")];
+    render(<App />);
+    await screen.findByText("Nulis 0.1.0");
+    fireEvent.click(screen.getByRole("button", { name: "New text file" }));
+    await screen.findByText("Info.plist tree");
+
+    // The native menus switch them off (and nothing that only moves or searches).
+    await waitFor(() => expect(setDisabledCommands).toHaveBeenLastCalledWith(expect.arrayContaining([
+      "format.sortAscending", "format.uppercase", "format.indent", "format.toggleComment", "format.insertNumbers",
+      "format.alignColumns", "format.lineEndingsLf", "edit.duplicateLines", "search.deleteBookmarkedLines",
+      "search.toggleBookmark", "edit.pasteFromHistory",
+    ])));
+    const off = vi.mocked(setDisabledCommands).mock.calls.at(-1)?.[0] ?? [];
+    for (const kept of ["search.findNext", "search.findPrevious", "search.goToLine", "search.nextBookmark", "tools.validate",
+      "tools.beautify", "tools.minify", "file.save", "edit.undo", "edit.redo", "search.openReplace"]) {
+      expect(off).not.toContain(kept);
+    }
+
+    // The palette shows why and will not run it.
+    fireEvent.click(screen.getByRole("button", { name: "Open command palette" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Search commands" }), { target: { value: "sort lines" } });
+    const sort = await screen.findByRole("option", { name: /Sort Lines Ascending/ });
+    expect(sort).toHaveAttribute("aria-disabled", "true");
+    expect(sort).toHaveTextContent("Switch to Raw");
+    fireEvent.click(sort);
+    expect(screen.getByText("Info.plist tree")).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Search commands" }), { key: "Escape" });
+
+    // A menu item or shortcut that still gets through is refused with the reason.
+    const menuListener = vi.mocked(listen).mock.calls.find(([event]) => event === "nulis://menu-command")?.[1];
+    await act(async () => { menuListener?.({ event: "nulis://menu-command", id: 1, payload: "format.sortAscending" }); });
+    expect(screen.getByText("Info.plist tree")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Sort Lines Ascending changes the text: switch to raw first");
+    await act(async () => { menuListener?.({ event: "nulis://menu-command", id: 2, payload: "edit.pasteFromHistory" }); });
+    expect(screen.queryByRole("dialog", { name: "Paste from History" })).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("changes the text: switch to raw first");
+    expect(screen.getByText("Info.plist tree")).toBeInTheDocument();
+
+    // Navigation still works: it shows Raw.
+    await act(async () => { menuListener?.({ event: "nulis://menu-command", id: 3, payload: "search.goToLine" }); });
+    await waitFor(() => expect(screen.getByText("Info.plist editor")).toHaveAttribute("data-action", "goToLine"));
+    await waitFor(() => expect(setDisabledCommands).toHaveBeenLastCalledWith([]));
+  });
+
+  test("Find Next and F3 from Tree repeat the last search, or open Find when there was none", async () => {
+    vi.mocked(isTauri).mockReturnValue(true);
+    vi.mocked(openFindWindow).mockClear();
+    vi.mocked(listCommands).mockResolvedValueOnce([
+      { id: "file.new", title: "New Text File", category: "File" },
+      { id: "search.findNext", title: "Find Next", category: "Search" },
+    ]);
+    responses["file.new"] = [plist("Info.plist")];
+    render(<App />);
+    await screen.findByText("Nulis 0.1.0");
+    fireEvent.click(screen.getByRole("button", { name: "New text file" }));
+    await screen.findByText("Info.plist tree");
+
+    // No search yet: F3 opens Find and stays in Tree.
+    fireEvent.click(screen.getByRole("button", { name: "F3 in Info.plist tree" }));
+    await waitFor(() => expect(openFindWindow).toHaveBeenCalledOnce());
+    expect(screen.getByText("Info.plist tree")).toBeInTheDocument();
+
+    // Typing in Find highlights only in the text; Tree stays.
+    const handler = vi.mocked(listen).mock.calls.find(([event]) => event === "nulis://find-message")?.[1];
+    const deliver = (payload: object) => act(() => { handler!({ event: "nulis://find-message", id: 1, payload } as never); });
+    deliver({ kind: "search", request: { action: "highlight", query: "Bundle", replacement: "", regex: false, caseSensitive: true } });
+    expect(screen.getByText("Info.plist tree")).toBeInTheDocument();
+
+    // F3 repeats that search in Raw, once.
+    fireEvent.click(screen.getByRole("button", { name: "F3 in Info.plist tree" }));
+    const editor = await screen.findByText("Info.plist editor");
+    await waitFor(() => expect(JSON.parse(editor.getAttribute("data-search") ?? "null"))
+      .toMatchObject({ action: "next", query: "Bundle", caseSensitive: true }));
+
+    // Back in Tree, the Find Next menu item does the same.
+    fireEvent.click(screen.getByRole("button", { name: "Tree for Info.plist" }));
+    await screen.findByText("Info.plist tree");
+    const menuListener = vi.mocked(listen).mock.calls.find(([event]) => event === "nulis://menu-command")?.[1];
+    await act(async () => { menuListener?.({ event: "nulis://menu-command", id: 1, payload: "search.findNext" }); });
+    const again = await screen.findByText("Info.plist editor");
+    await waitFor(() => expect(JSON.parse(again.getAttribute("data-search") ?? "null"))
+      .toMatchObject({ action: "next", query: "Bundle" }));
+    expect(openFindWindow).toHaveBeenCalledOnce();
+  });
+
+  test("a saved choice comes back when the session is restored", async () => {
+    vi.mocked(executeCommand).mockImplementation(async (request: ExecuteCommandRequest) => {
+      if (request.id === "session.load") {
+        return { ...DEFAULT_SESSION, documents: ["path:/tmp/Info.plist"], viewModes: { "path:/tmp/Info.plist": "text" },
+          structureModes: { "path:/tmp/Info.plist": "raw" } } as never;
+      }
+      if (request.id === "file.open") return plist("Info.plist") as never;
+      if (request.id === "customization.state") return storedCustomization as never;
+      return null as never;
+    });
+    render(<App />);
+    expect(await screen.findByText("Info.plist editor")).toBeInTheDocument();
+    await savedAfter((session) => expect(session?.structureModes).toEqual({ "path:/tmp/Info.plist": "raw" }));
+  });
 });

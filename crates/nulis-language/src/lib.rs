@@ -37,6 +37,8 @@ pub enum CapabilityKind {
     Preview,
     Commands,
     Symbols,
+    /// A tree view of the document's structure (property lists, XML).
+    Structure,
 }
 
 impl CapabilityKind {
@@ -200,12 +202,22 @@ pub trait PreviewProvider: Send + Sync {
     fn max_source_bytes(&self) -> u64;
 }
 
+/// A tree view of a document's structure. The core builds the tree from the
+/// text; the provider names its kind and the mode a document opens in.
+pub trait StructureProvider: Send + Sync {
+    /// The tree's kind, such as "plist" or "xml".
+    fn kind(&self) -> &str;
+    /// "tree" or "raw": what a document of this kind shows first.
+    fn default_mode(&self) -> &str;
+}
+
 /// The implementation behind a registered provider.
 #[derive(Clone)]
 pub enum Provider {
     Validator(Arc<dyn Validator>),
     Formatter(Arc<dyn Formatter>),
     Preview(Arc<dyn PreviewProvider>),
+    Structure(Arc<dyn StructureProvider>),
     Indent(Arc<dyn indent::IndentProvider>),
     Completion(Arc<dyn completion::CompletionProvider>),
     /// Served by another part of the editor (highlighting and comments come
@@ -219,6 +231,7 @@ impl std::fmt::Debug for Provider {
             Self::Validator(_) => "Validator",
             Self::Formatter(_) => "Formatter",
             Self::Preview(_) => "Preview",
+            Self::Structure(_) => "Structure",
             Self::Indent(_) => "Indent",
             Self::Completion(_) => "Completion",
             Self::Declared => "Declared",
@@ -232,6 +245,7 @@ impl Provider {
             Self::Validator(_) => matches!(kind, CapabilityKind::Diagnostics),
             Self::Formatter(_) => matches!(kind, CapabilityKind::Format | CapabilityKind::Compact),
             Self::Preview(_) => matches!(kind, CapabilityKind::Preview),
+            Self::Structure(_) => matches!(kind, CapabilityKind::Structure),
             Self::Indent(_) => matches!(kind, CapabilityKind::Indentation),
             Self::Completion(_) => matches!(kind, CapabilityKind::Completion),
             Self::Declared => true,

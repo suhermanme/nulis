@@ -4,6 +4,7 @@
 use super::{
     AssociationClaim, CapabilitySwitch, DocumentCapabilities, DocumentId, DocumentManager,
     EditorError, LanguageCapabilities, LanguageConflict, LanguageDescriptor, PluginLanguageSync,
+    StructureCapability,
 };
 use nulis_language::{CapabilityKind, CapabilityRegistry, Provider};
 use nulis_syntax::{AssociationSource, LanguageId, LanguageRegistry};
@@ -164,6 +165,15 @@ impl DocumentManager {
                 }),
             completion: None,
             language_server: None,
+            structure: registry
+                .resolve(language, CapabilityKind::Structure)
+                .and_then(|resolved| match resolved.provider {
+                    Provider::Structure(structure) => Some(StructureCapability {
+                        kind: structure.kind().to_owned(),
+                        default_mode: structure.default_mode().to_owned(),
+                    }),
+                    _ => None,
+                }),
         };
         drop(registry);
         let language_server = self

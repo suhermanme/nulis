@@ -1,4 +1,4 @@
-import type { DocumentSummary, WorkbenchSession } from "./contracts";
+import type { DocumentSummary, StructureMode, WorkbenchSession } from "./contracts";
 import { executeCommand } from "./ipc";
 import {
   PENDING_PREFIX, documentReference, documentTab, nextPaneId, nextTabId, tabsFromSession, tabsToSession, viewCount,
@@ -58,7 +58,13 @@ export async function reopenSessionDocuments(restored: WorkbenchSession): Promis
  */
 export function restoredLayout(
   restored: WorkbenchSession, reopened: readonly DocumentSummary[], resolved: ReadonlyMap<string, string>,
-): { tabs: WorkTab[]; activeTabId: string | null; viewModes: Record<string, "text" | "hex"> } {
+): {
+  tabs: WorkTab[];
+  activeTabId: string | null;
+  viewModes: Record<string, "text" | "hex">;
+  /** Tree or Raw, only for documents whose mode the user chose. */
+  structureModes: Record<string, StructureMode>;
+} {
   let restoredTabs = tabsFromSession(restored, (reference) => resolved.get(reference) ?? null);
   for (const document of reopened) {
     if (viewCount(restoredTabs, document.documentId) > 0) continue;
@@ -72,12 +78,17 @@ export function restoredLayout(
       document.documentId,
       restored.viewModes[documentReference(document) ?? ""] ?? "text",
     ])),
+    structureModes: Object.fromEntries(reopened.flatMap((document) => {
+      const mode = restored.structureModes?.[documentReference(document) ?? ""];
+      return mode === "tree" || mode === "raw" ? [[document.documentId, mode]] : [];
+    })),
   };
 }
 
 /** The session to save for the workbench as it is now. */
 export function sessionToSave({
   tabs, documents, activeTabId, workspaceRoot, sidebarVisible, sidebarWidth, activePanel, viewModes,
+  structureModes = {},
 }: {
   tabs: readonly WorkTab[];
   documents: readonly DocumentSummary[];
@@ -87,6 +98,8 @@ export function sessionToSave({
   sidebarWidth: number;
   activePanel: WorkbenchSession["activePanel"];
   viewModes: Record<string, "text" | "hex">;
+  /** Explicit Tree or Raw choices by document ID; a temporary reveal is not one. */
+  structureModes?: Record<string, StructureMode>;
 }): WorkbenchSession {
   const stored = tabsToSession(tabs, documents);
   const session: WorkbenchSession = {
@@ -112,5 +125,13 @@ export function sessionToSave({
       ? [[reference, document.languageId]] : [];
   }));
   if (Object.keys(languages).length > 0) session.languages = languages;
+  // Only a mode the user chose with the switch is remembered.
+  const modes = Object.fromEntries(documents.flatMap((document) => {
+    const reference = documentReference(document);
+    const mode = structureModes[document.documentId];
+    return reference && mode && document.capabilities?.structure && stored.documents.includes(reference)
+      ? [[reference, mode]] : [];
+  }));
+  if (Object.keys(modes).length > 0) session.structureModes = modes;
   return session;
 }

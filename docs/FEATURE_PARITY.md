@@ -52,6 +52,7 @@ Legend: `[ ]` not started, `[~]` partial, `[x]` complete. “Complete” require
 ## Specialized tools
 
 - [x] JSON, XML, YAML, and plist tools (validate with caret placement on the first problem, beautify, and JSON minify, shown only for those documents; XML checking is well-formedness, not DTD or schema validation; YAML catches repeated keys, and Beautify asks before losing comments or anchors and refuses tags; plist checks structure and value types)
+- [~] Tree view for property lists and XML (M56: read-only rows with Key, Type, and Value; paged from the core at one revision; filter over every row, Copy Value and Copy Path, Show in Raw, keyboard and `treegrid` semantics; the Tree or Raw choice is remembered per file; text commands switch to Raw for the moment. Editing in Tree comes in M57–M58, binary property lists in M59.)
 - [x] Scalable hexadecimal editor (bounded raw-byte viewport, 64-bit paging, synchronized hex/ASCII selection, byte-native editing, and deep sparse-file regressions)
 - [x] Text/binary compare and merge (bounded line-window and raw-byte pages, bidirectional revision-checked hunk application, and content-aware folder comparison)
 - [x] Workspace/file explorer (File View with Open, Places, and Folder tabs; Places browses the computer and mounted volumes with lazy bounded listings, a file-name filter, and optional hidden files; the opened folder keeps its canonical root and symlink rule; files open through the central command)

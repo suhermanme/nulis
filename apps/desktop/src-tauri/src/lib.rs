@@ -141,6 +141,7 @@ const VIEW_MENU_COMMANDS: &[(&str, &str)] = &[
         "view.toggleLineChangeIndicators",
         "Show/Hide Line Change Indicators",
     ),
+    ("view.toggleStructureMode", "Switch Between Tree and Raw"),
     ("view.toggleWordWrap", "Toggle Word Wrap"),
     ("view.toggleWhitespace", "Show/Hide Whitespace"),
     ("view.toggleLineEndings", "Show/Hide Line Endings"),
@@ -759,12 +760,61 @@ fn install_native_menu(app: &tauri::AppHandle, entries: &[NativeMenuEntry]) -> t
     attach_menu(app, menu)
 }
 
+/// Commands the editor window has switched off for now: the ones that change
+/// raw text while a document shows as a Tree.
+#[cfg(desktop)]
+#[derive(Default)]
+struct DisabledCommands(Mutex<Vec<String>>);
+const MAX_DISABLED_COMMANDS: usize = 128;
+
+/// Enables every menu item named in `previous` or `disabled` unless it is in
+/// `disabled`. Other items are left as they are, so the Tools items keep
+/// their own state. Walks the menu with a stack.
+#[cfg(desktop)]
+fn apply_disabled_commands(menu: &Menu<tauri::Wry>, previous: &[String], disabled: &[String]) {
+    let Ok(items) = menu.items() else { return };
+    let mut stack = items;
+    while let Some(item) = stack.pop() {
+        match item {
+            tauri::menu::MenuItemKind::Submenu(submenu) => {
+                if let Ok(children) = submenu.items() {
+                    stack.extend(children);
+                }
+            }
+            tauri::menu::MenuItemKind::MenuItem(item) => {
+                let id = item.id().as_ref();
+                let off = disabled.iter().any(|command| command == id);
+                if off || previous.iter().any(|command| command == id) {
+                    let _ = item.set_enabled(!off);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The menu shown for the editor window: the application's on macOS, the
+/// window's own elsewhere.
+#[cfg(desktop)]
+fn current_menu(app: &tauri::AppHandle) -> Option<Menu<tauri::Wry>> {
+    #[cfg(target_os = "macos")]
+    return app.menu();
+    #[cfg(not(target_os = "macos"))]
+    return app
+        .get_webview_window(MAIN_WINDOW_LABEL)
+        .and_then(|main| main.menu());
+}
+
 /// macOS has one menu bar for the whole application. Elsewhere an
 /// application menu is drawn inside every window, including Settings and
 /// Find, and comes back each time it is rebuilt; so it belongs to the editor
 /// window alone. Menu clicks reach the global handler either way.
 #[cfg(desktop)]
 fn attach_menu(app: &tauri::AppHandle, menu: Menu<tauri::Wry>) -> tauri::Result<()> {
+    // A rebuilt menu keeps the commands the editor window has switched off.
+    if let Ok(disabled) = app.state::<DisabledCommands>().0.lock() {
+        apply_disabled_commands(&menu, &[], &disabled);
+    }
     #[cfg(target_os = "macos")]
     app.set_menu(menu)?;
     #[cfg(not(target_os = "macos"))]
@@ -1780,6 +1830,39 @@ fn settings_main_action(
         .map_err(|error| error.to_string())
 }
 
+/// Switches native menu commands off (and the previous ones back on).
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri extracts its arguments by value.
+fn set_disabled_commands(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    commands: Vec<String>,
+) -> Result<(), String> {
+    if window.label() != MAIN_WINDOW_LABEL {
+        return Err("only the editor window switches menu commands".into());
+    }
+    let valid = |id: &str| {
+        !id.is_empty()
+            && id.len() <= MAX_COMMAND_ID_BYTES
+            && id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+    };
+    if commands.len() > MAX_DISABLED_COMMANDS || !commands.iter().all(|id| valid(id)) {
+        return Err("invalid command list".into());
+    }
+    #[cfg(desktop)]
+    if let Ok(mut state) = app.state::<DisabledCommands>().0.lock() {
+        let previous = std::mem::replace(&mut *state, commands);
+        if let Some(menu) = current_menu(&app) {
+            apply_disabled_commands(&menu, &previous, &state);
+        }
+    }
+    #[cfg(not(desktop))]
+    let _ = (app, commands);
+    Ok(())
+}
+
 /// Tells the native Tools menu which tool set the focused document has.
 #[tauri::command]
 #[allow(clippy::needless_pass_by_value)] // Tauri extracts its arguments by value.
@@ -1967,6 +2050,7 @@ pub fn run() {
             app.manage(PrintContentState::default());
             #[cfg(desktop)]
             app.manage(ToolsMenu::default());
+            app.manage(DisabledCommands::default());
             #[cfg(desktop)]
             install_native_menu(app.handle(), &default_native_menu())?;
             hold_main_window_min_size(app)?;
@@ -1986,6 +2070,7 @@ pub fn run() {
             editor_viewport_line,
             configure_native_menu,
             set_tools_menu,
+            set_disabled_commands,
             open_settings_window,
             close_settings_window,
             open_help_window,

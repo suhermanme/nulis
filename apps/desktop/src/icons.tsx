@@ -60,6 +60,7 @@ const PATHS = {
   general: <><circle cx="12" cy="12" r="3" /><path d="M12 3.5v2.5M12 18v2.5M3.5 12H6M18 12h2.5M6 6l1.8 1.8M16.2 16.2L18 18M6 18l1.8-1.8M16.2 7.8L18 6" /></>,
   security: <><path d="M12 3.5l7 2.8v5.2c0 4.3-2.9 7.6-7 9-4.1-1.4-7-4.7-7-9V6.3z" /><path d="M9 12l2.2 2.2L15.2 10" /></>,
   editor: <><path d="M4 6.5h16M4 11h10M4 15.5h13M4 20h7" /></>,
+  tree: <><path d="M4.5 5.5h6M9 12h6.5M9 18.5h6.5" /><path d="M6.5 5.5v13M6.5 12H9M6.5 18.5H9" /><path d="M18 12h1.5M18 18.5h1.5" /></>,
   menus: <><rect x="3.5" y="4" width="17" height="4.5" rx="1.2" /><path d="M6.5 12.5h11M6.5 16h8M6.5 19.5h9.5" /></>,
   overwrite: <><rect x="6.5" y="5" width="11" height="14" rx="1.2" /><path d="M9.5 9.5h5M9.5 14.5h5" /></>,
   insert: <path d="M9.5 4.5h5M12 4.5v15M9.5 19.5h5" />,
