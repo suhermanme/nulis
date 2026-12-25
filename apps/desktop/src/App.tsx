@@ -56,6 +56,7 @@ import { SECTION_KEY, SettingsWindow, type SettingsMainAction } from "./Settings
 import { ProblemsPanel } from "./ProblemsPanel";
 import { useDocumentProblems } from "./useDocumentProblems";
 import { useClipboardHistory } from "./useClipboardHistory";
+import { useRecentFiles } from "./useRecentFiles";
 import { LargeExportDialog, usePdfExport } from "./usePdfExport";
 import { errorMessage } from "./errors";
 import { WorkTabs } from "./EditorLayout";
@@ -107,7 +108,6 @@ import {
   BUILT_IN_THEMES,
   loadEditorPreferences,
   loadLineChangeDefault,
-  loadRecentFiles,
   loadViewOptions,
   loadWelcomeOnStartup,
   normalizeEditorPreferences,
@@ -115,11 +115,9 @@ import {
   preferenceWindowTheme,
   saveEditorPreferences,
   saveLineChangeDefault,
-  saveRecentFiles,
   saveViewOptions,
   saveWelcomeOnStartup,
   stepZoom,
-  withRecentFile,
   type ViewOptions,
 } from "./preferences";
 import { exportWindowTheme } from "./windowTheme";
@@ -194,9 +192,6 @@ export function App() {
   const [viewOptions, setViewOptions] = useState(loadViewOptions);
   const viewOptionsRef = useRef(viewOptions);
   const [alwaysOnTop, setAlwaysOnTop] = useState(false);
-  const [recentFiles, setRecentFiles] = useState(loadRecentFiles);
-  const [recentOpen, setRecentOpen] = useState(false);
-  const [recentQuery, setRecentQuery] = useState("");
   const [renameTarget, setRenameTarget] = useState<{ documentId: string; name: string } | null>(null);
   const [renameBusy, setRenameBusy] = useState(false);
   const [placesReveal, setPlacesReveal] = useState<{ path: string; id: number } | undefined>(undefined);
@@ -604,13 +599,6 @@ export function App() {
     return current.map((tab) => tab.id === holder.id && pane ? { ...tab, activePane: pane.id } : tab);
   };
   const showDocument = (documentId: string) => setTabs((current) => revealIn(current, documentId));
-  const rememberRecent = (path: string, replaced?: string) => {
-    setRecentFiles((current) => {
-      const next = withRecentFile(current, path, replaced);
-      saveRecentFiles(next);
-      return next;
-    });
-  };
   const addDocument = (created: DocumentSummary) => {
     if (created.sourcePath) rememberRecent(created.sourcePath);
     setDocuments((current) => current.some(
@@ -1069,27 +1057,9 @@ export function App() {
   const closeAll = () => {
     void continueTabsClose(tabsRef.current.map((tab) => tab.id), documents, tabsRef.current);
   };
-  const openRecent = () => {
-    if (recentFiles.length === 0) { setStatus("No recent files yet"); return; }
-    setRecentQuery("");
-    setRecentOpen(true);
-  };
-  const openRecentPath = async (path: string) => {
-    setRecentOpen(false);
-    if (await openPath(path)) return;
-    setRecentFiles((current) => {
-      const next = current.filter((item) => item !== path);
-      saveRecentFiles(next);
-      return next;
-    });
-    setStatus(`Could not open ${baseName(path)}; it was removed from Recent Files`);
-  };
-  const clearRecent = () => {
-    setRecentFiles([]);
-    saveRecentFiles([]);
-    setRecentOpen(false);
-    setStatus("Recent files cleared");
-  };
+  const { recentFiles, rememberRecent, openRecent, openRecentPath, clearRecent, recentPicker } = useRecentFiles({
+    openPath, requestClear: () => runById("file.clearRecent"), setStatus,
+  });
   const requestRenameFile = () => {
     if (!activeDocument) { setStatus("No active document"); return; }
     if (!activeDocument.sourcePath) {
@@ -2128,9 +2098,6 @@ export function App() {
     return entries;
   })() : [];
   const quickMatches = rankMatches(quickCandidates, quickQuery, (entry) => entry, MAX_QUICK_OPEN_RESULTS);
-  const recentNeedle = recentQuery.trim().toLocaleLowerCase();
-  const recentMatches = recentNeedle
-    ? recentFiles.filter((path) => path.toLocaleLowerCase().includes(recentNeedle)) : recentFiles;
   const lineEndingStyle = activeCount?.lineEnding;
   const lineEndingLabel = lineEndingStyle === "mixed" ? "Mixed"
     : lineEndingStyle && lineEndingStyle !== "none" ? LINE_ENDING_LABELS[lineEndingStyle] : "LF";
@@ -2372,11 +2339,7 @@ export function App() {
           </div>
         </section>
       </div> : null}
-      {recentOpen ? <Picker label="Open Recent" searchLabel="Search recent files" placeholder="Type part of a file name or folder"
-        query={recentQuery} onQuery={setRecentQuery} emptyText="No matching files"
-        items={recentMatches.map((path) => ({ key: path, title: baseName(path), detail: folderName(path), tooltip: path }))}
-        onChoose={(item) => void openRecentPath(item.key)} onClose={() => setRecentOpen(false)}
-        footer={<button type="button" onClick={() => runById("file.clearRecent")}>Clear Recent Files</button>} /> : null}
+      {recentPicker}
       {quickOpen ? <Picker label="Quick Open" searchLabel="Search files" placeholder="Type part of a file name"
         query={quickQuery} onQuery={setQuickQuery} items={quickMatches}
         emptyText={quickOpen.loading ? "Listing the folder…" : "No matching files"}
