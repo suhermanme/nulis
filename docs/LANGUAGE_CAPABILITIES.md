@@ -40,14 +40,14 @@ nulis-lsp                   one LSP client (JSON-RPC over stdio), adapters into 
 | `preview` | one | Markdown | a preview kind; the core serves bounded source, the UI renders |
 | `commands` | many | — (plugins) | command contributions, as in plugin API v1 |
 | `symbols` | one | JSON (`pair`) | existing bounded symbol list |
-| `structure` | one | plist (opens in Tree, editable there), XML/XSL (opens in Raw, read-only in Tree) | a tree kind and default mode; rows come from the core's `structure.*` commands, and `structure.edit` changes a property list (Plan 7, ADR-0027) |
+| `structure` | one | plist (opens in Tree; keys, values, types and rows editable), XML/XSL (opens in Raw; attribute values and simple element text editable in Tree); a binary property list gets `bplist` (opens in Tree, read-only) from the core, which recognizes the binary format, not from a language | a tree kind and default mode; rows come from the core's `structure.*` commands, and `structure.edit` changes a property list or an XML value as splices of the text (Plan 7, ADR-0027) |
 
 A language needs none of these to open; Plain Text has none.
 
 ## 4. Contracts
 
 ```rust
-pub enum CapabilityKind { Highlight, Comment, Indentation, Completion, Diagnostics, Format, Compact, Preview, Commands, Symbols }
+pub enum CapabilityKind { Highlight, Comment, Indentation, Completion, Diagnostics, Format, Compact, Preview, Commands, Symbols, Structure }
 
 pub struct ProviderId(String);                     // "builtin.json.format", "plugin:acme.nim/indent", "lsp:rust-analyzer"
 pub enum ProviderOrigin { Builtin, Plugin { plugin_id: String }, LanguageServer { server_id: String } }

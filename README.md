@@ -62,6 +62,10 @@ brew install --cask nulis
 
 ![Six carets on the price column of a CSV file, with the status bar showing their sum](docs/images/screenshots/column-sum.png)
 
+**Tree view for property lists and XML.** Switch a property list or an XML file from **Raw** to **Tree** to see it as rows of keys, types and values, filter them, and copy a value or its path. Edit a property list's keys, values and types, or an XML attribute or element text, in place: Nulis rewrites only the text you changed, so comments, spacing and line endings stay as they were, and each edit is one Undo step. Binary property lists open as a read-only tree, with the bytes one click away.
+
+<!-- SCREENSHOT PLACEHOLDER (Tree view). The owner supplies the picture as docs/images/screenshots/tree-view.png. Then replace this comment with an image line in the style of the two above, with alt text such as: A property list in Tree view, with a key being renamed and the filter above the rows. -->
+
 **102 themes, light and dark.** Nulis's own Ember Night, Malam, Sunyi, Paper Current and Siang, plus the NvChad collection. The theme you apply recolors the whole application, and keeps the selection easy to see. Duplicate any theme to get an editable copy of it, pick its colors in the panel with a live preview, and Nulis keeps it as your own theme.
 
 ![The same Rust code in six themes: Ember Night, Paper Current, Tokyonight, Catppuccin Latte, Gruvbox, and Rosepine Dawn](docs/images/screenshots/themes.png)
@@ -90,7 +94,7 @@ brew install --cask nulis
 
 ### Languages
 
-- **Syntax highlighting, folding, and symbols** for 43 languages: AppleScript, Bash, Batch, C, C++, C#, CSS, CSV, Dockerfile, Go, HTML, Ignore File, INI, Java, JavaScript, JSON, JSON with Comments, Kotlin, Lua, Makefile, Markdown, MySQL / MariaDB, Objective-C / Objective-C++, Oracle PL/SQL, Perl, PHP, PowerShell, Property List, Python, Ruby, Rust, SQL, Swift, TOML, TSX, TSV, TypeScript, VBScript / ASP, Visual Basic, XML, XSL, YAML, and Zig. A sample of each is in [`Samples/`](Samples).
+- **Syntax highlighting, folding, and symbols** for 43 languages: AppleScript, Bash, Batch, C, C++, C#, CSS, CSV, Dockerfile, Go, HTML, Ignore File, INI, Java, JavaScript, JSON, JSON with Comments, Kotlin, Lua, Makefile, Markdown, MySQL / MariaDB, Objective-C / Objective-C++, Oracle PL/SQL, Perl, PHP, PowerShell, Property List, Python, Ruby, Rust, SQL, Swift, TOML, TSX, TSV, TypeScript, VBScript / ASP, Visual Basic, XML, XSL, YAML, and Zig. [`Samples/`](Samples) has a sample of each, except Ignore File, JSON with Comments, and TSX.
 - **Detection** from the file name and extension, and from the content (`#!` line, XML declaration, `<?php`, HTML doctype) when the name says nothing. A **View As** control overrides it.
 - **Automatic indentation.** Enter follows the language's blocks after `{`, `:`, an opening tag, a YAML key, or a keyword such as `def` or `then`; closing brackets, tags, and `end`/`fi` move into place. Tab and Backspace follow the file's own indentation, and Settings can switch the rules off per language.
 - **Suggestions while you type** from the document's words, the language's keywords and types, and snippets, with placeholders visited with Tab. Ctrl+Space (Option+Esc on macOS) asks anywhere.
@@ -100,6 +104,11 @@ brew install --cask nulis
 ### Tools
 
 - **JSON, XML, YAML, and plist tools**: validate (the caret moves to the first problem, and repeated keys are caught), beautify, and JSON minify. YAML Beautify asks before it would drop comments. The tools are offered only while such a document is focused.
+- **Tree view** for property lists, XML and binary property lists: rows with keys, types and values, a filter over the whole file, and Copy Value and Copy Path.
+  - **Property lists:** rename keys, edit values (each checked against its type), change types, and add, duplicate, move or delete rows.
+  - **XML:** edit attribute values and the text of elements that hold only text; everything else is edited as text.
+  - **Binary property lists:** read-only, with **Show in Hex** at each object.
+  - Only the changed text is rewritten: comments, spacing, order, encoding and line endings elsewhere stay byte for byte, and each edit is one Undo step.
 - **Hexadecimal editor** with synchronized hex and text columns, for files of any size.
 - **Compare and merge** two documents (text by line, binary by byte) and **compare folders**.
 - **Markdown preview** with GitHub-style syntax and local images.
@@ -124,7 +133,7 @@ brew install --cask nulis
 
 ## Project status
 
-The current release is Nulis 0.6.0, and Nulis is under active development. The features above are implemented and covered by automated tests. On every push, CI builds the macOS, Windows, and Linux packages, installs each one as a user would, and starts it. Tagged releases are built, checked, and published the same way. [docs/PLATFORM_MATRIX.md](docs/PLATFORM_MATRIX.md) records what has been checked on each system.
+The current release is Nulis 0.7.0, and Nulis is under active development. The features above are implemented and covered by automated tests. On every push, CI builds the macOS, Windows, and Linux packages, installs each one as a user would, and starts it. Tagged releases are built, checked, and published the same way. [docs/PLATFORM_MATRIX.md](docs/PLATFORM_MATRIX.md) records what has been checked on each system.
 
 Known limits:
 
@@ -132,6 +141,7 @@ Known limits:
 - The macOS app is ad-hoc signed but not notarized, and the Windows installer is not code-signed, so both systems ask once before the first launch (see [Installing](#installing)).
 - Encoding support is limited to UTF-8 and Windows-1252, without automatic detection.
 - XML validation checks well-formedness only, not DTDs or schemas.
+- Tree view handles documents up to 8 MiB (1,000,000 rows, 1,000 levels deep); larger ones open as text or bytes. Binary property lists are read-only: Nulis does not write them.
 - Testing with screen readers (VoiceOver, NVDA, Orca) has not been done yet.
 
 [docs/FEATURE_PARITY.md](docs/FEATURE_PARITY.md) tracks each capability in detail, and [docs/ROADMAP.md](docs/ROADMAP.md) lists what is planned.
@@ -205,7 +215,7 @@ packages/
 examples/plugins/        Sample plugins: JavaScript, TypeScript, and a declarative language
 themes/                  Built-in themes and the converted theme catalog
 benchmarks/              Performance probes
-fuzz/                    Fuzz target for the document model
+fuzz/                    Fuzz targets: the document model, indentation rules, binary property lists
 tests/                   Cross-crate integration tests
 Casks/nulis.rb           Homebrew cask for macOS
 docs/                    Design, specification, and user documentation

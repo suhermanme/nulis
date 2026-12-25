@@ -26,7 +26,7 @@ npm run dev        # the app with live reload
 
 ## Testing and quality checks
 
-These are the checks CI runs on every push to `main`, every pull request, and weekly on `main` (so a new stable Rust or a new advisory shows up before Dependabot's PRs do) ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)). All must pass before a change is merged. CI also builds an installable bundle on macOS, Windows, and Linux, runs the document fuzzer for a minute, runs a large-file smoke benchmark, and checks dependencies for known advisories.
+These are the checks CI runs on every push to `main`, every pull request, and weekly on `main` (so a new stable Rust or a new advisory shows up before Dependabot's PRs do) ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)). All must pass before a change is merged. CI also builds an installable bundle on macOS, Windows, and Linux, runs each fuzz target (the document model, indentation rules, and binary property lists) for a minute, runs a large-file smoke benchmark, and checks dependencies for known advisories.
 
 ```sh
 # Rust
@@ -42,7 +42,7 @@ npm run test
 
 - Rust unit tests live beside the code they test. They include files larger than 4 GiB, made as sparse files so they take no real disk space.
 - Interface tests use Vitest and Testing Library against a mocked core.
-- The document model has a fuzz target; see [fuzz/README.md](fuzz/README.md).
+- The document model, the indentation rules, and the binary property list reader have fuzz targets; see [fuzz/README.md](fuzz/README.md).
 - Performance methodology and the baseline measurements are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md) and [benchmarks/README.md](benchmarks/README.md).
 
 Clippy runs with the pedantic lints as errors. CI also builds the workspace with the minimum Rust version that `rust-version` in `Cargo.toml` names.
