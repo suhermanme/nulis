@@ -566,7 +566,7 @@ kbd { padding: 2px 6px; border: 1px solid #373e48; border-radius: 4px; color: #b
 .viewport-navigation {
   position: absolute; right: 18px; bottom: 16px; z-index: 5; display: flex; gap: 8px;
 }
-/* Paging a large file must be easy to spot in any theme: filled with the theme's accent. */
+/* The hex view pages a large file: its buttons must be easy to spot in any theme, filled with the accent. */
 .viewport-navigation button {
   display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px;
   border: 1px solid var(--accent); border-radius: 7px; color: var(--accent-fg); background: var(--accent);
