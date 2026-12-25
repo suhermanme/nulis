@@ -439,7 +439,15 @@ impl StructureIndex {
                 raw.to_owned()
             }
             RowKind::Data => raw.split_whitespace().collect(),
-            RowKind::Element | RowKind::Text if !node.preserve => decode_entities(raw.trim()).0,
+            // As an XML parser reads it: each tab or line break is a space.
+            RowKind::Attribute => read_units(raw, 0, true).map_or_else(
+                || plain_text(raw),
+                |units| units.iter().map(|unit| unit.character).collect(),
+            ),
+            // Trimmed of XML's own spaces only (not, say, a no-break space).
+            RowKind::Element | RowKind::Text if !node.preserve => {
+                decode_entities(raw.trim_matches(XML_SPACES)).0
+            }
             _ => plain_text(raw),
         })
     }
@@ -776,6 +784,71 @@ pub(crate) fn plain_text(raw: &str) -> String {
     }
     out.push_str(&decode_entities(rest).0);
     out
+}
+
+/// The characters XML counts as white space.
+pub(crate) const XML_SPACES: [char; 4] = [' ', '\t', '\r', '\n'];
+
+/// One character of a value as an XML parser reads it, and the text it is
+/// written as (offsets in the indexed text).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Unit {
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    pub(crate) character: char,
+}
+
+/// The character a reference's body (`amp`, `#x41`) names, if Nulis knows it.
+fn reference_char(body: &str) -> Option<char> {
+    match body {
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "amp" => Some('&'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
+        _ => {
+            let number = body.strip_prefix('#')?;
+            let code = match number.strip_prefix(['x', 'X']) {
+                Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                None => number.parse().ok()?,
+            };
+            char::from_u32(code)
+        }
+    }
+}
+
+/// Reads the raw text of a value that starts at `offset`, one character
+/// at a time: references decoded and line endings read as LF, as XML does;
+/// in an attribute, each tab or line break is read as a space. None when
+/// it refers to an entity Nulis does not expand.
+pub(crate) fn read_units(raw: &str, offset: usize, attribute: bool) -> Option<Vec<Unit>> {
+    let mut units = Vec::with_capacity(raw.len());
+    let mut at = 0;
+    while let Some(character) = raw[at..].chars().next() {
+        let (length, read) = match character {
+            '&' => {
+                let close = raw[at..].find(';')?;
+                (close + 1, reference_char(&raw[at + 1..at + close])?)
+            }
+            '\r' => (
+                if raw[at + 1..].starts_with('\n') {
+                    2
+                } else {
+                    1
+                },
+                if attribute { ' ' } else { '\n' },
+            ),
+            '\n' | '\t' if attribute => (1, ' '),
+            other => (other.len_utf8(), other),
+        };
+        units.push(Unit {
+            start: offset + at,
+            end: offset + at + length,
+            character: read,
+        });
+        at += length;
+    }
+    Some(units)
 }
 
 /// Whether text refers to an entity Nulis does not expand.

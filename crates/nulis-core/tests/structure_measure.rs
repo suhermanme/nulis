@@ -269,3 +269,118 @@ fn one_tree_edit_time_and_memory() {
         after,
     );
 }
+
+/// One XML edit (M58): the title text of the book in the middle of the
+/// 7.94 MiB catalog, with the catalog and that book expanded, through the
+/// reads Tree makes to show the updated row.
+#[test]
+#[ignore = "measurement; run on demand with --release"]
+#[allow(clippy::too_many_lines)] // One timed sequence, read top to bottom.
+fn one_xml_edit_time_and_memory() {
+    let text = xml();
+    let root = tempfile::tempdir().expect("root");
+    let path = root.path().join("big.xml");
+    std::fs::write(&path, &text).expect("write");
+    let manager = DocumentManager::new(root.path().join("sessions"));
+    let document = manager.open_file(&path).expect("open");
+    let id = &document.document_id;
+    let state = manager.structure_state(id).expect("state");
+    assert!(state.available, "{:?}", state.reason);
+    let catalog = manager
+        .structure_children(id, state.revision, None, 0, 10)
+        .expect("top")
+        .rows
+        .into_iter()
+        .find(|row| row.row.key.as_deref() == Some("catalog"))
+        .expect("catalog");
+    let books = catalog.row.child_count;
+    let middle = books / 2;
+    let book = manager
+        .structure_children(id, state.revision, Some(catalog.row.id), middle as usize, 1)
+        .expect("book")
+        .rows[0]
+        .clone();
+    let title = manager
+        .structure_children(id, state.revision, Some(book.row.id), 0, 10)
+        .expect("fields")
+        .rows
+        .into_iter()
+        .find(|row| row.row.key.as_deref() == Some("title"))
+        .expect("title");
+    let top_index = manager
+        .structure_children(id, state.revision, None, 0, 10)
+        .expect("top")
+        .rows
+        .iter()
+        .position(|row| row.row.id == catalog.row.id)
+        .expect("catalog index");
+    let top_count = manager
+        .structure_children(id, state.revision, None, 0, 10)
+        .expect("top")
+        .total;
+    let catalog_step = PathStep {
+        index: u32::try_from(top_index).expect("index"),
+        key: None,
+        name: Some("catalog".into()),
+        siblings: top_count,
+    };
+    let expanded = vec![
+        vec![catalog_step.clone()],
+        vec![
+            catalog_step,
+            PathStep {
+                index: middle,
+                key: None,
+                name: Some("book".into()),
+                siblings: books,
+            },
+        ],
+    ];
+    let before = resident_kib();
+    let started = Instant::now();
+    let result = manager
+        .structure_edit(
+            id,
+            state.revision,
+            &StructureEdit::SetValue {
+                row: title.row.id,
+                value: "A changed title".into(),
+                format: nulis_core::DataFormat::default(),
+            },
+        )
+        .expect("edit");
+    let revision = result.document.expect("changed").revision;
+    let select = result.select_byte.expect("select");
+    let edited = started.elapsed();
+    let next = manager.structure_state(id).expect("state after");
+    assert_eq!(next.revision, revision);
+    let found = manager
+        .structure_resolve(id, revision, Some(state.revision), &expanded)
+        .expect("resolve");
+    assert!(
+        found.rows.iter().all(Option::is_some),
+        "the expanded rows are found again"
+    );
+    let located = manager
+        .structure_locate(id, revision, select)
+        .expect("locate");
+    let row = located.ancestry.last().expect("row").clone();
+    let parent = located.ancestry[located.ancestry.len() - 2].row.id;
+    let page = manager
+        .structure_children(id, revision, Some(parent), 0, 500)
+        .expect("page");
+    let total = started.elapsed();
+    let after = resident_kib();
+    assert!(page.rows.iter().any(|shown| shown.row.id == row.row.id));
+    assert_eq!(row.row.value.as_deref(), Some("A changed title"));
+    #[allow(clippy::cast_precision_loss)] // A size for a report.
+    let mib = text.len() as f64 / (1024.0 * 1024.0);
+    println!(
+        "xml edit: {mib:.2} MiB, {} rows, edit {:.0} ms, edit to updated row {:.0} ms, resident {} -> {} KiB",
+        next.row_count,
+        edited.as_secs_f64() * 1000.0,
+        total.as_secs_f64() * 1000.0,
+        before,
+        after,
+    );
+}

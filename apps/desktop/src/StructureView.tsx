@@ -59,9 +59,31 @@ const EDIT_STATUS: Record<StructureEdit["action"], string> = {
 
 const isScalar = (row: StructureRow) => row.kind !== "dictionary" && row.kind !== "array";
 
-/** The cells of a plist row that can be edited, in Tab order. */
-function editableFields(row: StructureRow): StructureField[] {
+/** The cells of a row that can be edited, in Tab order. In XML only a value: an attribute's, or the text of an element that holds nothing else. */
+function editableFields(row: StructureRow, kind: StructureState["kind"] = "plist"): StructureField[] {
+  if (kind === "xml") {
+    return (row.kind === "attribute" || row.kind === "element") && row.value !== undefined && !row.readOnly ? ["value"] : [];
+  }
+  if (!plistTypeOf(row)) return [];
   return [...(row.key !== undefined ? ["key" as const] : []), "type", ...(isScalar(row) ? ["value" as const] : [])];
+}
+
+/** Why an XML row is edited in Raw rather than in Tree, or null if it is edited in Tree or is only a container. */
+function rawOnlyReason(row: StructureRow): string | null {
+  switch (row.kind) {
+    case "cData": return "CDATA is edited in Raw, so it stays exactly as written.";
+    case "text": return "This text is part of mixed content (text beside elements). Edit it in Raw, so nothing is lost.";
+    case "comment": case "instruction": case "doctype":
+      return "Comments, processing instructions and the DOCTYPE are edited in Raw.";
+    case "attribute": case "element":
+      if (row.readOnly && row.value !== undefined) return "It uses an entity Nulis does not expand. Edit it in Raw.";
+      if (row.readOnly) return "This element mixes text and elements. Edit it in Raw, so nothing is lost.";
+      if (row.kind === "element" && row.value === undefined && row.childCount === 0) {
+        return "It is written as <name/> and has no text to edit. Add text in Raw.";
+      }
+      return null;
+    default: return null;
+  }
 }
 
 /**
@@ -107,7 +129,7 @@ export function StructureView({
   editingRef.current = editing;
   const [confirm, setConfirm] = useState<{ question: string; edit: StructureEdit } | null>(null);
   // A value the cell cannot keep exactly: offered in Raw instead.
-  const [rawOffer, setRawOffer] = useState<{ startByte: string; what: string } | null>(null);
+  const [rawOffer, setRawOffer] = useState<{ startByte: string; what: string; reason: string } | null>(null);
   // After an edit in this view: the row to select, and the cell to edit next (Tab).
   const pendingSelect = useRef<string | null>(null);
   const pendingField = useRef<StructureField | null>(null);
@@ -151,11 +173,20 @@ export function StructureView({
   useEffect(() => { onPlace?.(selected?.startByte ?? null); }, [selected?.startByte]);
 
   const kind = state?.kind ?? (document.capabilities?.structure?.kind ?? "plist");
-  const editable = kind === "plist" && !document.readOnly && onDocumentChange !== undefined;
+  // Property lists are edited in full; XML only in its attribute values and simple text (M58).
+  const editable = (kind === "plist" || kind === "xml") && !document.readOnly && onDocumentChange !== undefined;
+  const plistEditable = editable && kind === "plist";
+  /** Offers Raw for an XML row Tree does not edit; true if it did. */
+  const offerRaw = (row: StructureRow) => {
+    const reason = kind === "xml" ? rawOnlyReason(row) : null;
+    if (reason === null) return false;
+    setRawOffer({ startByte: row.startByte, what: row.kind === "attribute" ? "value" : "row", reason });
+    return true;
+  };
 
   /** Opens a cell's editor, with the whole value when the row shows a shortened one. */
   const startEdit = async (row: StructureRow, field: StructureField) => {
-    if (!editable || !plistTypeOf(row) || !editableFields(row).includes(field)) return;
+    if (!editable || !editableFields(row, kind).includes(field)) return;
     let initial = field === "key" ? row.key ?? "" : field === "type" ? row.kind : row.value ?? "";
     if (field === "value" && row.valueTruncated) {
       const at = tree.revision();
@@ -173,7 +204,10 @@ export function StructureView({
     // A text box turns a lone carriage return (`&#13;` in the file) into a
     // line break, so saving would change it silently: edit it in Raw instead.
     if (field !== "type" && initial.includes("\r")) {
-      setRawOffer({ startByte: row.startByte, what: field === "key" ? "key" : "value" });
+      setRawOffer({
+        startByte: row.startByte, what: field === "key" ? "key" : "value",
+        reason: "It holds a carriage return (written &#13; in the file) that a text box would turn into a line break. Edit it in Raw so it stays exactly as it is.",
+      });
       return;
     }
     setEditing({ rowId: row.id, field, initial });
@@ -389,7 +423,12 @@ export function StructureView({
   };
 
   const editMenu = (row: StructureRow): MenuItem[] => {
-    if (!editable || !plistTypeOf(row)) return [];
+    if (editable && kind === "xml") {
+      return editableFields(row, kind).length > 0
+        ? [{ label: "Edit Value", shortcut: "Enter", onSelect: () => void startEdit(row, "value") }, { kind: "separator" }]
+        : [];
+    }
+    if (!plistEditable || !plistTypeOf(row)) return [];
     const top = row.depth === 0;
     const siblings = top ? 1 : parentRowOf(row)?.childCount ?? 1;
     const container = !isScalar(row);
@@ -420,7 +459,11 @@ export function StructureView({
     const page = Math.max(1, Math.floor(height / ROW_HEIGHT) - 1);
     const at = selectedLine;
     const handled = () => { event.preventDefault(); event.stopPropagation(); };
-    if (editable && selected && !filtering && plistTypeOf(selected)) {
+    if (editable && kind === "xml" && selected && !filtering && event.key === "Enter" && !event.metaKey && !event.ctrlKey) {
+      if (editableFields(selected, kind).length > 0) { handled(); void startEdit(selected, "value"); return; }
+      if (offerRaw(selected)) { handled(); return; }
+    }
+    if (plistEditable && selected && !filtering && plistTypeOf(selected)) {
       const primary = event.metaKey || event.ctrlKey;
       const top = selected.depth === 0;
       if (event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
@@ -512,7 +555,7 @@ export function StructureView({
           if (event.key === "Escape") { setRawOffer(null); gridRef.current?.focus({ preventScroll: true }); }
         }}>
         <h2 id={`${idPrefix}-raw-offer`}>This {rawOffer.what} can't be edited in Tree</h2>
-        <p>It holds a carriage return (written <code>&amp;#13;</code> in the file) that a text box would turn into a line break. Edit it in Raw so it stays exactly as it is.</p>
+        <p>{rawOffer.reason}</p>
         <div className="decision-actions">
           <button type="button" onClick={() => { setRawOffer(null); gridRef.current?.focus({ preventScroll: true }); }}>Cancel</button>
           <button autoFocus className="primary" type="button" onClick={() => {
@@ -587,7 +630,7 @@ export function StructureView({
               const siblings = row.depth === 0 ? state?.rootCount ?? 1
                 : tree.rowById(tree.parentOf(row.id) ?? -1)?.childCount ?? undefined;
               const cellEditor = (field: StructureField) => editing?.rowId === row.id && editing.field === field
-                ? <StructureCellEditor row={row} field={field} initial={editing.initial} fields={editableFields(row)}
+                ? <StructureCellEditor row={row} field={field} initial={editing.initial} fields={editableFields(row, kind)}
                   onCommit={(commit) => commitCell(row, commit)}
                   onCancel={() => { setEditing(null); gridRef.current?.focus({ preventScroll: true }); }} />
                 : null;
@@ -600,7 +643,8 @@ export function StructureView({
                 onMouseDown={(event) => { if (event.button === 0) { select(row); gridRef.current?.focus({ preventScroll: true }); } }}
                 onDoubleClick={(event) => {
                   const cell = (event.target as HTMLElement).closest<HTMLElement>("[data-field]")?.dataset.field as StructureField | undefined;
-                  if (editable && !filtering && cell && editableFields(row).includes(cell)) { void startEdit(row, cell); return; }
+                  if (editable && !filtering && cell && editableFields(row, kind).includes(cell)) { void startEdit(row, cell); return; }
+                  if (editable && !filtering && !container && offerRaw(row)) return;
                   if (container && !filtering) tree.toggle(row);
                 }}
                 onContextMenu={(event) => { event.preventDefault(); select(row); setMenu({ x: event.clientX, y: event.clientY, row }); }}>

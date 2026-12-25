@@ -560,12 +560,12 @@ Details worth knowing:
 
 ### Tree view for property lists and XML
 
-A property list (`.plist`) or XML document can also be shown as a **Tree**: one row per value, element, or attribute. Switch with **Tree | Raw** at the left of the editor toolbar, or choose **View ▸ Tree View** (*Switch Between Tree and Raw* in the command palette). A property list opens in Tree and XML opens in Raw; whichever you pick for a file is remembered for it in the session. A property list can be edited in Tree (see [Editing a property list in Tree](#editing-a-property-list-in-tree)); XML is shown read-only, and is edited in Raw.
+A property list (`.plist`) or XML document can also be shown as a **Tree**: one row per value, element, or attribute. Switch with **Tree | Raw** at the left of the editor toolbar, or choose **View ▸ Tree View** (*Switch Between Tree and Raw* in the command palette). A property list opens in Tree and XML opens in Raw; whichever you pick for a file is remembered for it in the session. A property list can be edited in Tree (see [Editing a property list in Tree](#editing-a-property-list-in-tree)); in XML, Tree edits attribute values and element text (see [Editing XML in Tree](#editing-xml-in-tree)), and everything else is edited in Raw.
 
 | Kind | Rows |
 | --- | --- |
 | Property list | **Key**, **Type**, and **Value** for every value. Array items show their position (`0`, `1`, …); dictionaries and arrays show how many items they hold. |
-| XML | Elements, with their attributes (`@lang`) and simple text as children. Names keep their namespace prefixes as written. Comments, CDATA sections, processing instructions, and the DOCTYPE are rows of their own. An element that mixes text and child elements is shown read-only. |
+| XML | Elements, with their attributes (`@lang`) and simple text as children. Names keep their namespace prefixes as written. Comments, CDATA sections, processing instructions, and the DOCTYPE are rows of their own. An element that mixes text and child elements is shown read-only. Text is shown without the spaces and line breaks around it, unless `xml:space="preserve"` applies; an attribute value is shown as an XML parser reads it, with each tab or line break written in it shown as a space. |
 
 | Action | How |
 | --- | --- |
@@ -604,6 +604,31 @@ Confirming a cell without changing it changes nothing, however the value is writ
 An unfinished edit is never saved by accident. While you type, the row stays open even if you scroll it out of view. If the document changes in another pane, Tree reads it again, closes the cell without saving, and the status bar says so.
 
 Other panes showing the same document keep their rows expanded and selected, and so does Undo or Redo. In Read-Only mode the document cannot be edited in Tree either. Tree edits can't be recorded in a macro: while a macro records, they are refused, so switch to Raw to record the change.
+
+#### Editing XML in Tree
+
+In XML, Tree edits two things: an **attribute's value**, and the **text of an element that holds nothing but text**. Select the row and press **Enter**, or double-click its Value cell; **Edit Value** is also in the row's menu. The cell works as it does for a property list: **Enter** saves, **Shift Enter** starts a new line, **Escape** cancels, and a value Nulis refuses stays in the cell with the reason under it. Adding, deleting, renaming and moving elements and attributes are done in Raw.
+
+Only the characters you change are rewritten; the rest of the file stays byte for byte.
+
+- **Attributes** keep their quote character. Only what the value needs is escaped: `&` and `<`, and the quote character itself (`"` as `&quot;` in double quotes, `'` as `&apos;` in single quotes). A tab or line break you type is written as `&#9;` or `&#10;`, because XML would otherwise read it as a space. A tab or line break already written in the value stays as it is unless you change it, and so does a reference such as `&#x41;`.
+- **Text** keeps the spaces and line breaks around it. Rows show text trimmed, and editing changes only the text itself, so the indentation and line breaks before and after it stay. With `xml:space="preserve"` the row shows every space, and you edit them all. A line break you type is written with the file's own line ending; `&` and `<` are escaped, and `>` only where it would follow `]]`, even when the `]]` is made by joining characters already there.
+- An empty element written as `<name></name>` gets its text between the tags.
+- In a file with mixed line endings, XML reads a carriage return directly followed by a line feed as one line break. Where an edit would bring the two together, Nulis adds a carriage return so that each line break still counts.
+- **Namespaces:** attributes such as `xmlns:a`, `a:id` and `xml:lang` are edited by their full names. A namespace declaration keeps a value XML Namespaces allows: `xmlns:a` cannot be emptied, and the reserved `xml` and `xmlns` namespace names cannot be bound to another prefix.
+
+Some rows are edited in Raw. Pressing **Enter** on them explains why and offers **Show in Raw**:
+
+- CDATA sections, so they stay exactly as written;
+- an element that mixes text and child elements, and the pieces of its text (an element inside it that holds only text can be edited);
+- text or a value that uses an entity the document defines itself, such as `&brand;`, which Nulis does not expand;
+- comments, processing instructions, and the DOCTYPE;
+- an element written as `<name/>`, which has no text to edit;
+- a value holding a carriage return written as `&#13;`.
+
+Characters XML does not allow are refused, as in a property list, and the reason names the character. Each edit is one undo step. Before anything changes, Nulis reads the edited value back and refuses the edit if it would not read exactly as typed, and checks that the file is still well-formed.
+
+#### What Tree changes
 
 Apart from its own edits, Tree does not change the text. Commands that change the text by line, selection or caret are switched off while Tree shows, because the text they would change is not on screen: the Format menu's line, case, indentation, comment, sorting, number and column commands, line ending conversion, Delete Bookmarked Lines, Toggle Bookmark, Paste from History, and the like. Menus and the toolbar show them disabled, and the command palette marks them **Switch to Raw**. Click **Raw** to use them.
 

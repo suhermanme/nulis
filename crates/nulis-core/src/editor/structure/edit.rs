@@ -141,7 +141,8 @@ fn caret_byte(
 }
 
 impl DocumentManager {
-    /// Applies one Tree edit to a property list as one undo step.
+    /// Applies one Tree edit to a property list, or an attribute value or
+    /// element text in XML, as one undo step.
     ///
     /// # Errors
     /// Refuses, changing nothing, for a stale revision, a read-only
@@ -157,11 +158,15 @@ impl DocumentManager {
     ) -> Result<StructureEditResult, EditorError> {
         let (identity, kind, built) =
             self.structure_identified(document_id, Some(expected_revision))?;
-        if kind != "plist" {
-            return Err(EditorError::Tool(
-                "Tree edits property lists only; switch to Raw to change this document".into(),
-            ));
-        }
+        let (tree, valid) =
+            match kind.as_str() {
+                "plist" => (StructureKind::Plist, "a valid property list"),
+                "xml" => (StructureKind::Xml, "well-formed XML"),
+                _ => return Err(EditorError::Tool(
+                    "Tree edits property lists and XML only; switch to Raw to change this document"
+                        .into(),
+                )),
+            };
         self.refuse_read_only(document_id)?;
         let index = built.index()?;
         let mut plan = match planner::plan(index, edit).map_err(EditorError::Tool)? {
@@ -190,18 +195,16 @@ impl DocumentManager {
                 MAX_TOOL_BYTES / (1024 * 1024)
             )));
         }
-        // The result must still be a valid property list.
-        let edited_index = StructureIndex::build(StructureKind::Plist, edited).map_err(
-            |unavailable| {
-                EditorError::Tool(match unavailable {
-                    Unavailable::Problem(problem) => format!(
-                        "Nulis refused this edit: the result would not be a valid property list ({})",
-                        problem.message
-                    ),
-                    Unavailable::Limit(message) => message,
-                })
-            },
-        )?;
+        // The result must still be a valid property list, or well-formed XML.
+        let edited_index = StructureIndex::build(tree, edited).map_err(|unavailable| {
+            EditorError::Tool(match unavailable {
+                Unavailable::Problem(problem) => format!(
+                    "Nulis refused this edit: the result would not be {valid} ({})",
+                    problem.message
+                ),
+                Unavailable::Limit(message) => message,
+            })
+        })?;
         // The next request reads the tree already built for the check.
         let offsets = OffsetMap::for_text(identity.encoding, &edited_index.text);
         let checked = Arc::new(Built {
@@ -355,3 +358,5 @@ mod rereading_tests;
 mod tests;
 #[cfg(test)]
 mod text_tests;
+#[cfg(test)]
+mod xml_tests;
