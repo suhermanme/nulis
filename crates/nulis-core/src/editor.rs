@@ -1553,11 +1553,7 @@ fn summary(document_id: &DocumentId, session: &EditorSession) -> DocumentSummary
         language_id: session.language_id.as_str().to_owned(),
         language_override: session.language_override,
         read_only: session.document.is_read_only(),
-        capabilities: if binary_format(session).is_some() {
-            DocumentCapabilities::default()
-        } else {
-            session.capabilities.clone()
-        },
+        capabilities: shown_capabilities(session),
         indentation: session.indentation,
         binary_format: binary_format(session).map(str::to_owned),
     }
@@ -1583,11 +1579,30 @@ fn replace_whole_text(session: &mut EditorSession, text: &str) -> Result<(), Edi
 /// they open read-only in the hexadecimal view.
 fn binary_kind(head: &[u8]) -> Option<&'static str> {
     if head.starts_with(b"bplist") {
-        Some("binary property list")
+        Some(BINARY_PLIST)
     } else if head.starts_with(b"FasdUAS") {
         Some("compiled AppleScript")
     } else {
         None
+    }
+}
+
+/// What a binary property list is called in `binary_format`.
+pub(crate) const BINARY_PLIST: &str = "binary property list";
+
+/// The capabilities a document shows. A binary file has no text tools; a
+/// binary property list has only its read-only tree.
+fn shown_capabilities(session: &EditorSession) -> DocumentCapabilities {
+    match binary_format(session) {
+        None => session.capabilities.clone(),
+        Some(BINARY_PLIST) => DocumentCapabilities {
+            structure: Some(types::StructureCapability {
+                kind: "bplist".to_owned(),
+                default_mode: crate::builtin_providers::structure_default_mode("bplist").to_owned(),
+            }),
+            ..DocumentCapabilities::default()
+        },
+        Some(_) => DocumentCapabilities::default(),
     }
 }
 

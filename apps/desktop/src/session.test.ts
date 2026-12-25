@@ -80,3 +80,25 @@ test("only explicit Tree or Raw choices are saved, by reference, and they come b
   // A session written before Tree existed loads unchanged.
   expect(restoredLayout(saved({}), documents, new Map()).structureModes).toEqual({});
 });
+
+test("a binary property list is saved as hex and restored by its structure mode alone", () => {
+  const bplist = doc("p", {
+    sourcePath: "/prefs/p.plist", binaryFormat: "binary property list", readOnly: true,
+    capabilities: { structure: { kind: "bplist", defaultMode: "tree" } },
+  });
+  const tabs = [documentTab("tab-1", "pane-1", "p")];
+  const session = sessionToSave({
+    tabs, documents: [bplist], activeTabId: "tab-1", workspaceRoot: null,
+    sidebarVisible: true, sidebarWidth: 260, activePanel: "files", viewModes: { p: "text" },
+    structureModes: { p: "raw" },
+  });
+  expect(session.viewModes).toEqual({ "path:/prefs/p.plist": "hex" });
+  expect(session.structureModes).toEqual({ "path:/prefs/p.plist": "raw" });
+  // An older session with hex and no structure mode: no explicit choice, so Tree (the default).
+  const resolved = new Map([["path:/prefs/p.plist", "p"]]);
+  const layout = restoredLayout(saved({
+    documents: ["path:/prefs/p.plist"], viewModes: { "path:/prefs/p.plist": "text" },
+  }), [bplist], resolved);
+  expect(layout.viewModes).toEqual({ p: "hex" });
+  expect(layout.structureModes).toEqual({});
+});

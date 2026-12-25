@@ -1,5 +1,5 @@
 /** Versioned JSON-compatible values mirrored from nulis-core's public IPC DTOs. */
-export const IPC_PROTOCOL_VERSION = 51 as const;
+export const IPC_PROTOCOL_VERSION = 52 as const;
 
 export type ThemeKind = "dark" | "light";
 
@@ -386,21 +386,25 @@ export interface DocumentCapabilities {
   completion?: "auto" | "manual";
   /** The approved language server for the document's language, by ID. */
   languageServer?: string;
-  /** Tree mode, for a property list or XML document. */
+  /** Tree mode, for a property list, an XML document or a binary property list. */
   structure?: StructureCapability;
 }
 
 /** Tree mode for a document: which tree, and the mode it opens in. */
 export interface StructureCapability {
-  kind: "plist" | "xml";
+  /** "bplist" is a binary property list: read-only, and its other view is Hex. */
+  kind: StructureKind;
   defaultMode: StructureMode;
 }
 
-/** Tree shows a document as rows; Raw is the text editor. */
+/** Which tree a document has. */
+export type StructureKind = "plist" | "xml" | "bplist";
+
+/** Tree shows a document as rows; Raw is the text editor (Hex for a binary property list). */
 export type StructureMode = "tree" | "raw";
 
 export type StructureRowKind = "dictionary" | "array" | "string" | "integer" | "real" | "boolean"
-  | "date" | "data" | "element" | "attribute" | "text" | "comment" | "cData" | "instruction" | "doctype";
+  | "date" | "data" | "uid" | "null" | "element" | "attribute" | "text" | "comment" | "cData" | "instruction" | "doctype";
 
 /** One row of Tree, as `structure.children` and the other structure commands return it. */
 export interface StructureRow {
@@ -427,7 +431,7 @@ export interface StructureRow {
 /** Whether Tree can show a document, as `structure.state` reports it. */
 export interface StructureState {
   revision: string;
-  kind: "plist" | "xml";
+  kind: StructureKind;
   available: boolean;
   reason?: string;
   /** Where the first problem is, as a decimal byte offset. */

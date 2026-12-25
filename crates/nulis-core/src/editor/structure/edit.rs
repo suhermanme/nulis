@@ -158,15 +158,21 @@ impl DocumentManager {
     ) -> Result<StructureEditResult, EditorError> {
         let (identity, kind, built) =
             self.structure_identified(document_id, Some(expected_revision))?;
-        let (tree, valid) =
-            match kind.as_str() {
-                "plist" => (StructureKind::Plist, "a valid property list"),
-                "xml" => (StructureKind::Xml, "well-formed XML"),
-                _ => return Err(EditorError::Tool(
+        let (tree, valid) = match kind.as_str() {
+            "plist" => (StructureKind::Plist, "a valid property list"),
+            "xml" => (StructureKind::Xml, "well-formed XML"),
+            "bplist" => {
+                return Err(EditorError::Tool(
+                    "Tree shows binary property lists read-only; Nulis does not write them".into(),
+                ))
+            }
+            _ => {
+                return Err(EditorError::Tool(
                     "Tree edits property lists and XML only; switch to Raw to change this document"
                         .into(),
-                )),
-            };
+                ))
+            }
+        };
         self.refuse_read_only(document_id)?;
         let index = built.index()?;
         let mut plan = match planner::plan(index, edit).map_err(EditorError::Tool)? {

@@ -183,7 +183,16 @@ impl Formatter for YamlFormatter {
 
 /// The mode each structure kind opens in, the first time a document of
 /// that kind is shown. The owner may change these; nothing else decides it.
-pub(crate) const STRUCTURE_DEFAULTS: &[(&str, &str)] = &[("plist", "tree"), ("xml", "raw")];
+pub(crate) const STRUCTURE_DEFAULTS: &[(&str, &str)] =
+    &[("plist", "tree"), ("xml", "raw"), ("bplist", "tree")];
+
+/// The mode a structure kind opens in ("raw" for a kind not in the table).
+pub(crate) fn structure_default_mode(kind: &str) -> &'static str {
+    STRUCTURE_DEFAULTS
+        .iter()
+        .find(|(known, _)| *known == kind)
+        .map_or("raw", |(_, mode)| mode)
+}
 
 struct BuiltinStructure(&'static str);
 
@@ -193,10 +202,7 @@ impl StructureProvider for BuiltinStructure {
     }
 
     fn default_mode(&self) -> &str {
-        STRUCTURE_DEFAULTS
-            .iter()
-            .find(|(kind, _)| *kind == self.0)
-            .map_or("raw", |(_, mode)| mode)
+        structure_default_mode(self.0)
     }
 }
 

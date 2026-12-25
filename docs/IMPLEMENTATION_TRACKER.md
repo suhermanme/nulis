@@ -1,10 +1,10 @@
-# Implementation tracker (M19–M58)
+# Implementation tracker (M19–M59)
 
 Authoritative progress and handover record for `IMPROVEMENT_PLAN.md` (M19–M30), `IMPROVEMENT_PLAN_2.md` (M31–M35), `IMPROVEMENT_PLAN_3.md` (M36–M40), `IMPROVEMENT_PLAN_4.md` (M41–M48), `THEME_IMPLEMENTATION_PLAN.md` (M49), `IMPROVEMENT_PLAN_6.md` (M50–M55), and `IMPROVEMENT_PLAN_7.md` (M56–M59). Keep it in step with the repository; never mark work complete without the verification listed.
 
 ## Current state
 
-- **Plan 7 (M56–M59, Tree and Raw modes for plist and XML):** approved with changes on 2026-12-25 (ADR-0027). M56, the read-only Tree, was accepted by the owner after a manual check on 2026-12-25; branch `feat/structure-tree-m56` is in pull request #40 (CI green). M57, editing property lists in Tree, was accepted by the owner after a manual check on 2026-12-25; it is in pull request #41 (CI green). M58, editing XML attribute values and simple text in Tree, was accepted by the owner after a manual check on 2026-12-25, including the namespace refusal; branch `feat/xml-editing-m58`. The version is unchanged. IPC protocol **51**. Details: the Plan 7 section below, `handover/M56_HANDOVER.md` and `handover/M57_HANDOVER.md`.
+- **Plan 7 (M56–M59, Tree and Raw modes for plist and XML):** approved with changes on 2026-12-25 (ADR-0027). M56, the read-only Tree, was accepted by the owner after a manual check on 2026-12-25; branch `feat/structure-tree-m56` is in pull request #40 (CI green). M57, editing property lists in Tree, was accepted by the owner after a manual check on 2026-12-25; it is in pull request #41 (CI green). M58, editing XML attribute values and simple text in Tree, was accepted by the owner after a manual check on 2026-12-25, including the namespace refusal; it is in pull request #42 (CI green). M59, binary property lists in a read-only Tree, is complete on branch `feat/binary-plist-m59` and waits for the owner's manual check. The version is unchanged. IPC protocol **52**. Details: the Plan 7 section below and `handover/M56_HANDOVER.md` to `handover/M59_HANDOVER.md`.
 - **Current milestone:** M49 custom themes is complete and **released in Nulis 0.5.1** (2026-10-26, tag `v0.5.1`; the work merged to `main` on 2026-10-25 at `bcf62f4`, `feat/theme-customization` deleted): catalog write path, `theme.save`, Appearance panel, preview scoping, spec and handover, plus the two follow-ups below — readability reporting, and the removal of the **Apply theme colors** switch (IPC protocol **48**, from 47). The full boundary run over the follow-ups is CI's on this release, recorded in the Plan 5 section. Open: the manual checks in `archive/handover/M49_HANDOVER.md` (the owner's macOS check of the readability notice passed on 2026-10-25), Windows and Linux, and `brew audit --cask --online` on the bumped cask (the cask itself is at 0.5.1 with the published `.dmg` hash, `brew style` clean; the audit needs the local tap trusted, which is the owner's call on their machine). M48 complete (2026-10-24); Nulis 0.5.0. Plan 4 is complete on `main`. **To resume plan 4, read the "Plan 4" section below.** Plan 3 is complete and released in Nulis 0.4.0 (2026-10-23).
 - **Plan 6 (M50–M55, repository health):** approved 2026-10-26. M50–M52 complete, merged fast-forward to `main` on 2026-10-26 (CI run 40337132995 green on `8297b51`, all 12 jobs); not yet released (planned as 0.5.3). IPC protocol **49**. M53 complete, merged fast-forward to `main` on 2026-10-26 (CI run 40347009648 green on `bc82ceb`, all 12 jobs): `editor.rs` 8,504 → 2,406 lines and `lib.rs` 6,298 → 1,560, code moves only, public API identical. M54 complete, merged fast-forward to `main` on 2026-10-26 (CI run 40351693489 green on `2b8cbcb`, all 12 jobs after GitHub's macOS runner shortage cancelled one and it was re-run): `App.tsx` 3,025 → 2,589 and `EditorViewport.tsx` 2,978 → 2,790 lines, 262 tests unchanged; the owner's smoke run passed (Export to PDF keeps writing the Markdown source, by the owner's choice). M55 complete, merged to `main` through pull request #11 on 2026-10-26 (fast-forward to `38e47bf`; all 14 checks green, including the new Signed-off commits and Documentation links jobs): docs archive, a 2 KB `WORK_STATE.md`, README 34.8 → 24.4 KB with `docs/INSTALL.md`, `CONTRIBUTING.md`, issue forms and a sign-off check; the owner's four decisions (vulnerability reporting on, README kept at 24 KB, merge by pull request, link check in CI) are recorded in `handover/M55_HANDOVER.md`. Released in Nulis 0.5.3 (2026-10-27, tag `v0.5.3` on `aebc3ba`; CI run 40360634929, release run 40365326411; notes: `release-notes/v0.5.3.md`; the cask pins the published `.dmg`). Details: the Plan 6 section below.
 - **Unplanned fix (2026-10-27):** secondary windows (Settings, Find and Replace, Help, Lines Containing, Print Preview) opened about 1.5 s late on every system: the page's ready signal waited for an animation frame, which a hidden web view never runs. Fixed in `667dea1` with a regression test (CI run 40419841547 green); checked by the owner on macOS, Windows and Linux. Released in Nulis 0.5.4 (tag `v0.5.4`; notes: `release-notes/v0.5.4.md`).
@@ -56,8 +56,8 @@ Plan: `IMPROVEMENT_PLAN_7.md`; decision: ADR-0027 in `DECISIONS.md`. The owner a
 | --- | --- |
 | M56 Read-only tree for plist and XML | Accepted, 2026-12-25, branch `feat/structure-tree-m56` (pull request #40, CI green) |
 | M57 Plist editing | Accepted by the owner after a manual check, 2026-12-25, branch `feat/plist-editing-m57`, pull request #41 |
-| M58 XML editing | Accepted by the owner after a manual check, 2026-12-25, branch `feat/xml-editing-m58` |
-| M59 Binary plist, read-only Tree | Planned |
+| M58 XML editing | Accepted by the owner after a manual check, 2026-12-25, branch `feat/xml-editing-m58`, pull request #42 |
+| M59 Binary plist, read-only Tree | Complete, 2026-12-25, branch `feat/binary-plist-m59`; waiting for the owner's manual check |
 
 ### M56 — Read-only tree for plist and XML
 
@@ -145,6 +145,22 @@ Details: `handover/M57_HANDOVER.md`.
 **Review of `7cb878d` (2026-12-25):** decisions and display changes accepted. Fixed, each with a test that failed first: kept characters joined into `]]>` (only that `>` becomes `&gt;`), and a raw CR joined to a raw LF in files with mixed line endings (a CR is added so both line breaks count). New: the planner reads the edited value back before applying and refuses if it differs from what was typed; namespace declarations XML Namespaces forbids (an empty `xmlns:prefix`, reserved names) are refused. Tests for namespaced attributes and Windows-1252 XML. The random test runs four fixtures (CRLF, LF + BOM, mixed line endings, Windows-1252), four seeds each, 1,000 steps. 23,191 applied random edits read back with Python's expat: 0 problems. `cargo test --workspace`: 547 passed. One edit: 41–42 ms.
 
 **Manual check (owner, 2026-12-25):** build `7c9778a` tested by hand on macOS and works; namespace refusal accepted. **M58 accepted.**
+
+### M59 — Binary plist, read-only Tree
+
+**Scope (as delivered):**
+- `structure/bplist.rs`: a `bplist00` reader that treats every byte as untrusted (trailer, offset table, offsets, lengths, counts and references checked with checked arithmetic before any allocation sized by the file), detects cycles on the current path, counts shared objects once for each place against the 1,000,000-row limit, and keeps 1,000 levels and 8 MiB. Every type: UTF-16 strings with emoji, dates before 1970 and with fractions (rounded as `plistlib`), integers of every size (8 bytes and more signed, up to 128 bytes exact), UIDs, null. An unknown type or version is an error that names it.
+- The Tree is read-only: Copy Value, Copy Path and the filter work; edits are refused in the core. "Show in Raw" is "Show in Hex", at the object's offset; the switch is **Tree | Hex**. `summary()` gives a binary property list only the structure capability (`bplist`, Tree), so no text tool is offered.
+- A damaged file opens in Hex at the problem, with the reason in the status bar.
+- Session (§4.6, change 8): `viewModes` keeps `hex` for older versions; Hex chosen over Tree is saved in `structureModes` as `raw`; one tested function (`documentDisplay.ts`) decides the display.
+- IPC protocol 52: `StructureKind` gains `bplist`; `StructureRowKind` gains `uid` and `null`.
+
+**Result (2026-12-25, macOS):**
+- fmt, clippy (`-D warnings`), MSRV check: clean. `cargo test --workspace --locked`: 562 passed, 0 failed, 4 ignored. Lint and typecheck clean. Vitest: desktop 33 files, 366 tests; SDK 2. Frontend and app build green. Links: 0 broken.
+- The reader's tests were written after it; three deliberate reader bugs were each caught. 80 generated files (20 written by `plutil`), 5,181 rows, read as `plistlib` reads them; locally 4,000 files and 273,554 rows. Fuzzing: 1,706,471 inputs in 10 minutes, clean.
+- Measurement, release build: 7.94 MiB, 648,250 rows built in 40–42 ms, peak footprint 74.6–77.1 MB; 8,063 bytes expanding to 999,001 rows, 28–52 ms, 68.5 MB.
+- Build for the manual check: `~/Desktop/Nulis.app` (0.6.0).
+- Open: the owner's manual check; Windows and Linux by hand; screen readers. Details: `handover/M59_HANDOVER.md`.
 
 ## Plan 6 (M50–M55) — repository health
 

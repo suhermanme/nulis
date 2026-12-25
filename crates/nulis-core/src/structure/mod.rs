@@ -6,6 +6,7 @@
 //! and checks the revision on every request. Building walks the tokens with
 //! explicit stacks, so deep nesting cannot overflow the call stack.
 
+pub(crate) mod bplist;
 pub mod edit;
 mod plist;
 mod xml;
@@ -34,6 +35,9 @@ const NONE: u32 = u32::MAX;
 pub(crate) enum StructureKind {
     Plist,
     Xml,
+    /// A binary property list (`bplist00`): read-only, and its index's text
+    /// holds the keys and values as shown, not the document.
+    Bplist,
 }
 
 /// What a row is.
@@ -48,6 +52,10 @@ pub enum RowKind {
     Boolean,
     Date,
     Data,
+    /// A UID, as `NSKeyedArchiver` writes object references (binary plists).
+    Uid,
+    /// A null object (binary plists).
+    Null,
     Element,
     Attribute,
     Text,
@@ -324,13 +332,32 @@ fn group(value: usize) -> String {
 }
 
 impl StructureIndex {
-    /// Builds the index for decoded text.
+    /// Builds the index for decoded text (not for a binary property list).
     pub(crate) fn build(kind: StructureKind, text: String) -> Result<Self, Unavailable> {
         let builder = match kind {
             StructureKind::Plist => plist::build(&text)?,
             StructureKind::Xml => xml::build(&text)?,
+            StructureKind::Bplist => {
+                return Self::build_binary(text.as_bytes());
+            }
         };
         Ok(builder.finish(kind, text))
+    }
+
+    /// Builds the index for a binary property list's bytes. Row spans are
+    /// document bytes; keys and values point into a text made from the file.
+    pub(crate) fn build_binary(bytes: &[u8]) -> Result<Self, Unavailable> {
+        let (builder, text) = bplist::build(bytes)?;
+        Ok(builder.finish(StructureKind::Bplist, text))
+    }
+
+    /// A key or value as written in the index's text, read: entities decoded
+    /// in a property list's XML, as is in a binary property list's text.
+    fn readable(&self, (start, end): (usize, usize)) -> String {
+        match self.kind {
+            StructureKind::Bplist => self.text[start..end].to_owned(),
+            _ => decode_entities(&self.text[start..end]).0,
+        }
     }
 
     pub(crate) fn row_count(&self) -> usize {
@@ -399,9 +426,9 @@ impl StructureIndex {
             | RowKind::Boolean
             | RowKind::Date
             | RowKind::Data
-                if self.kind == StructureKind::Plist =>
+                if self.kind != StructureKind::Xml =>
             {
-                decode_entities(&self.text[start..end]).0
+                self.readable((start, end))
             }
             _ => self.text[start..end].to_owned(),
         });
@@ -434,6 +461,9 @@ impl StructureIndex {
     fn value_text(&self, node: &Node) -> Option<String> {
         let (start, end) = node.value()?;
         let raw = &self.text[start..end];
+        if self.kind == StructureKind::Bplist {
+            return Some(raw.to_owned());
+        }
         Some(match node.kind {
             RowKind::Comment | RowKind::CData | RowKind::Instruction | RowKind::Doctype => {
                 raw.to_owned()
@@ -475,14 +505,14 @@ impl StructureIndex {
             let node = self.nodes[step as usize];
             let parent = (node.parent != NONE).then_some(node.parent);
             match self.kind {
-                StructureKind::Plist => {
+                StructureKind::Plist | StructureKind::Bplist => {
                     // The top value is the document itself: "/" alone names it.
                     let Some(parent) = parent else { continue };
                     out.push('/');
                     if self.nodes[parent as usize].kind == RowKind::Dictionary {
-                        let key = node.key().map_or_else(String::new, |(start, end)| {
-                            decode_entities(&self.text[start..end]).0
-                        });
+                        let key = node
+                            .key()
+                            .map_or_else(String::new, |range| self.readable(range));
                         out.push_str(&key.replace('~', "~0").replace('/', "~1"));
                     } else {
                         out.push_str(&self.position(step).to_string());
@@ -545,8 +575,13 @@ impl StructureIndex {
         Some(out)
     }
 
-    /// The innermost row whose span contains `offset` (a text offset).
+    /// The innermost row whose span contains `offset` (a text offset). A
+    /// binary property list's objects are not nested in the file, so no
+    /// row is found by offset there.
     pub(crate) fn locate(&self, offset: usize) -> Option<u32> {
+        if self.kind == StructureKind::Bplist {
+            return None;
+        }
         let mut found = None;
         let mut level: &[u32] = &self.roots;
         loop {
@@ -595,8 +630,7 @@ impl StructureIndex {
                 PathStep {
                     index,
                     key: if in_dictionary {
-                        node.key()
-                            .map(|(start, end)| decode_entities(&self.text[start..end]).0)
+                        node.key().map(|range| self.readable(range))
                     } else {
                         None
                     },
@@ -622,9 +656,9 @@ impl StructureIndex {
             let ids = self.child_ids(parent)?;
             let id = if let Some(key) = &step.key {
                 let mut matches = ids.iter().filter(|id| {
-                    self.nodes[**id as usize].key().is_some_and(|(start, end)| {
-                        decode_entities(&self.text[start..end]).0 == *key
-                    })
+                    self.nodes[**id as usize]
+                        .key()
+                        .is_some_and(|range| self.readable(range) == *key)
                 });
                 let first = *matches.next()?;
                 if matches.next().is_some() {
@@ -669,7 +703,12 @@ impl StructureIndex {
                         .chars()
                         .take(MAX_FILTER_SCAN_CHARS)
                         .collect();
-                    decode_entities(&text).0.to_lowercase().contains(&needle)
+                    let text = if self.kind == StructureKind::Bplist {
+                        text
+                    } else {
+                        decode_entities(&text).0
+                    };
+                    text.to_lowercase().contains(&needle)
                 })
             };
             if hit(node.key()) || hit(node.value()) {

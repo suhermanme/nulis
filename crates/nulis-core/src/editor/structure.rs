@@ -6,8 +6,8 @@
 //! here changes a document.
 
 use super::{
-    binary_format, decimal_u64, decode_text, validate_revision, DocumentId, DocumentManager,
-    EditorError, TextEncoding, MAX_EDIT_BYTES, MAX_TOOL_BYTES,
+    binary_format, decimal_u64, decode_text, shown_capabilities, validate_revision, DocumentId,
+    DocumentManager, EditorError, TextEncoding, BINARY_PLIST, MAX_EDIT_BYTES, MAX_TOOL_BYTES,
 };
 use crate::format_tools::ToolError;
 use crate::structure::{PathStep, StructureIndex, StructureKind, StructureRow, Unavailable};
@@ -86,7 +86,7 @@ impl OffsetMap {
 pub struct StructureState {
     #[serde(with = "decimal_u64")]
     pub revision: u64,
-    /// "plist" or "xml".
+    /// "plist", "xml" or "bplist".
     pub kind: String,
     pub available: bool,
     /// Why Tree is unavailable, for the user.
@@ -175,6 +175,13 @@ fn size_limit_message() -> String {
 }
 
 fn build(kind: StructureKind, encoding: TextEncoding, bytes: Vec<u8>) -> Built {
+    if kind == StructureKind::Bplist {
+        // Rows name document bytes already; the encoding does not apply.
+        return Built {
+            index: StructureIndex::build_binary(&bytes),
+            offsets: OffsetMap::default(),
+        };
+    }
     let text = match encoding {
         TextEncoding::Utf8 => {
             String::from_utf8(bytes).map_err(|error| error.utf8_error().valid_up_to())
@@ -222,8 +229,10 @@ impl Built {
 
 /// The kind of tree the document shows now, if any.
 pub(super) fn session_kind(session: &super::EditorSession) -> Option<StructureKind> {
-    if binary_format(session).is_some() {
-        return None;
+    match binary_format(session) {
+        Some(BINARY_PLIST) => return Some(StructureKind::Bplist),
+        Some(_) => return None,
+        None => {}
     }
     match session.capabilities.structure.as_ref()?.kind.as_str() {
         "plist" => Some(StructureKind::Plist),
@@ -260,11 +269,9 @@ impl DocumentManager {
             if let Some(expected) = expected {
                 validate_revision(session, expected)?;
             }
-            let kind_name = session
-                .capabilities
+            let kind_name = shown_capabilities(session)
                 .structure
-                .as_ref()
-                .map(|structure| structure.kind.clone())
+                .map(|structure| structure.kind)
                 .unwrap_or_default();
             let Some(kind) = session_kind(session) else {
                 return Err(EditorError::Tool("This document has no tree view".into()));
@@ -535,5 +542,7 @@ mod edit;
 pub use edit::StructureEditResult;
 pub(super) use edit::{forget_structure_moves, record_history_move, StructureMove, StructureStep};
 
+#[cfg(test)]
+mod bplist_tests;
 #[cfg(test)]
 mod tests;

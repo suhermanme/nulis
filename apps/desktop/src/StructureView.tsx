@@ -7,7 +7,7 @@ import { keepFocusInDialog } from "./dialogFocus";
 import { StructureCellEditor, plistTypeOf, type CellCommit, type StructureField } from "./StructureCellEditor";
 import { shortcutLabel } from "./commands";
 import { executeCommand, getViewport } from "./ipc";
-import { StructureModeSwitch } from "./StructureModeSwitch";
+import { otherViewName, StructureModeSwitch } from "./StructureModeSwitch";
 import { ContextMenu, type MenuItem } from "./Toolbar";
 import { PAGE_ROWS, isContainer, lineAt, useStructureTree, type Line, type StructureAnchor } from "./useStructureTree";
 
@@ -16,13 +16,13 @@ const OVERSCAN = 12;
 
 const TYPE_NAMES: Record<StructureRow["kind"], string> = {
   dictionary: "Dictionary", array: "Array", string: "String", integer: "Integer", real: "Real",
-  boolean: "Boolean", date: "Date", data: "Data", element: "Element", attribute: "Attribute", text: "Text",
+  boolean: "Boolean", date: "Date", data: "Data", uid: "UID", null: "Null", element: "Element", attribute: "Attribute", text: "Text",
   comment: "Comment", cData: "CDATA", instruction: "Instruction", doctype: "DOCTYPE",
 };
 
 /** What the first column shows: a key, a name, or an array item's index. */
 function rowLabel(row: StructureRow, kind: StructureState["kind"]): string {
-  if (kind === "plist") return row.key ?? (row.depth === 0 ? "Root" : String(row.index));
+  if (kind !== "xml") return row.key ?? (row.depth === 0 ? "Root" : String(row.index));
   switch (row.kind) {
     case "attribute": return `@${row.key ?? ""}`;
     case "instruction": return `?${row.key ?? ""}`;
@@ -36,7 +36,7 @@ function rowLabel(row: StructureRow, kind: StructureState["kind"]): string {
 
 /** What the last column shows: the value, or a container's size. */
 function rowValue(row: StructureRow, kind: StructureState["kind"]): string {
-  if (kind === "plist" && (row.kind === "dictionary" || row.kind === "array")) {
+  if (kind !== "xml" && (row.kind === "dictionary" || row.kind === "array")) {
     return `${row.childCount.toLocaleString()} ${row.childCount === 1 ? "item" : "items"}`;
   }
   const value = row.value ?? "";
@@ -173,6 +173,8 @@ export function StructureView({
   useEffect(() => { onPlace?.(selected?.startByte ?? null); }, [selected?.startByte]);
 
   const kind = state?.kind ?? (document.capabilities?.structure?.kind ?? "plist");
+  // A binary property list's other view is Hex.
+  const other = otherViewName(kind);
   // Property lists are edited in full; XML only in its attribute values and simple text (M58).
   const editable = (kind === "plist" || kind === "xml") && !document.readOnly && onDocumentChange !== undefined;
   const plistEditable = editable && kind === "plist";
@@ -452,7 +454,7 @@ export function StructureView({
     { label: "Copy Value", disabled: row.value === undefined, onSelect: () => void copyDetails(row, "value") },
     { label: "Copy Path", onSelect: () => void copyDetails(row, "path") },
     { kind: "separator" },
-    { label: "Show in Raw", onSelect: () => showInRaw(row) },
+    { label: `Show in ${other}`, onSelect: () => showInRaw(row) },
   ];
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -541,7 +543,7 @@ export function StructureView({
     }
   };
 
-  const keyHeading = kind === "plist" ? "Key" : "Name";
+  const keyHeading = kind === "xml" ? "Name" : "Key";
   const activeId = selected ? `${idPrefix}-row-${selected.id}` : undefined;
   const unavailable = state && !state.available;
 
@@ -562,7 +564,7 @@ export function StructureView({
             const { startByte } = rawOffer;
             setRawOffer(null);
             onShowInRaw(startByte);
-          }}>Show in Raw</button>
+          }}>Show in {other}</button>
         </div>
       </section>
     </div> : null}
@@ -586,7 +588,7 @@ export function StructureView({
       </section>
     </div> : null}
     <div className="editor-toolbar structure-toolbar" role="toolbar" aria-label="Tree tools">
-      <StructureModeSwitch mode="tree" onChoose={onChooseMode} />
+      <StructureModeSwitch mode="tree" kind={kind} onChoose={onChooseMode} />
       <input ref={filterRef} className="structure-filter" type="search" aria-label="Filter rows" placeholder="Filter keys and values"
         value={tree.filter} disabled={!state?.available}
         onChange={(event) => tree.setFilter(event.currentTarget.value)}
@@ -599,12 +601,12 @@ export function StructureView({
         {tree.filtered.truncated ? " (first 2,000 shown)" : ""}
       </span> : state?.available ? <span className="structure-count">{state.rowCount.toLocaleString()} rows</span> : null}
       <span className="structure-toolbar-spacer" />
-      <button type="button" onClick={() => showInRaw(selected)} disabled={!state}>Show in Raw</button>
+      <button type="button" onClick={() => showInRaw(selected)} disabled={!state}>Show in {other}</button>
     </div>
     {tree.failure ? <div className="structure-unavailable" role="alert"><p>{tree.failure}</p></div>
       : unavailable ? <div className="structure-unavailable" role="alert">
         <p>Tree is unavailable: {state.reason}</p>
-        <button type="button" onClick={() => state.problemByte ? onShowInRaw(state.problemByte) : onChooseMode("raw")}>Show in Raw</button>
+        <button type="button" onClick={() => state.problemByte ? onShowInRaw(state.problemByte) : onChooseMode("raw")}>Show in {other}</button>
       </div>
       : <>
         <div className="structure-header" aria-hidden="true">
@@ -653,7 +655,7 @@ export function StructureView({
                     onMouseDown={(event) => { if (container && !filtering) { event.stopPropagation(); select(row); tree.toggle(row); } }}>
                     {container && !filtering ? "▸" : ""}
                   </span>
-                  {cellEditor("key") ?? <span className={`structure-label${row.key === undefined && kind === "plist" ? " structure-index" : ""}`}>{rowLabel(row, kind)}</span>}
+                  {cellEditor("key") ?? <span className={`structure-label${row.key === undefined && kind !== "xml" ? " structure-index" : ""}`}>{rowLabel(row, kind)}</span>}
                 </span>
                 <span role="gridcell" className="structure-type" data-field="type">{cellEditor("type") ?? TYPE_NAMES[row.kind]}</span>
                 <span role="gridcell" className={`structure-value kind-${row.kind}`} data-field="value">{cellEditor("value") ?? rowValue(row, kind)}</span>

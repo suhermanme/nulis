@@ -53,6 +53,8 @@ import { useDocumentProblems } from "./useDocumentProblems";
 import { useClipboardHistory } from "./useClipboardHistory";
 import { useStructureModes } from "./useStructureModes";
 import { StructureView, type StructureUnavailable } from "./StructureView";
+import { displayOf } from "./documentDisplay";
+import { StructureModeSwitch } from "./StructureModeSwitch";
 import { useRecentFiles } from "./useRecentFiles";
 import { useQuickOpen } from "./useQuickOpen";
 import { CommandPalette, useCommandPalette } from "./CommandPalette";
@@ -208,7 +210,12 @@ export function App() {
     if (binary.length === 0) return;
     setViewModes((current) => ({ ...current, ...Object.fromEntries(binary.map((document) => [document.documentId, "hex" as const])) }));
     const [first] = binary;
-    if (first) setStatus(`${first.name} is a ${first.binaryFormat}: shown read-only in the hexadecimal editor`);
+    // A binary property list opens in Tree; Hex is one click away.
+    if (first) {
+      setStatus(first.capabilities?.structure?.kind === "bplist"
+        ? `${first.name} is a ${first.binaryFormat}: shown read-only as a tree`
+        : `${first.name} is a ${first.binaryFormat}: shown read-only in the hexadecimal editor`);
+    }
   }, [documents]);
   const [activePanel, setActivePanel] = useState<"files">("files");
   const [sidebarVisible, setSidebarVisible] = useState(true);
@@ -420,9 +427,11 @@ export function App() {
   const structure = useStructureModes(activeDocument ?? null);
   // Each Tree's selected row, so switching to Raw keeps the place.
   const structurePlaces = useRef<Record<string, string | null>>({});
+  /** What a pane shows for a document: Tree, text or Hex (`displayOf` holds the rules). */
+  const displayFor = (document: DocumentSummary) =>
+    displayOf(document, viewModes[document.documentId], structure.modeOf(document));
   // While the focused document shows as a Tree, commands that change raw text are off.
-  const treeShowing = Boolean(activeDocument) && viewModes[activeDocument?.documentId ?? ""] !== "hex"
-    && structure.modeOf(activeDocument) === "tree";
+  const treeShowing = Boolean(activeDocument) && displayFor(activeDocument as DocumentSummary) === "tree";
   const rawTextOff = (commandId: string) => treeShowing && changesRawText(commandId);
   useEffect(() => {
     if (desktopShell) void setDisabledCommands(treeShowing ? [...RAW_TEXT_COMMANDS] : []).catch(() => undefined);
@@ -1193,6 +1202,10 @@ export function App() {
         arguments: { selections: [{ anchorByte: place, activeByte: place }] },
       }).catch(() => undefined);
     }
+    // A binary property list's Hex opens at the selected row's object, not at an older reveal.
+    if (mode === "raw" && document.capabilities?.structure?.kind === "bplist") {
+      setRevealTarget(place ? { documentId: document.documentId, byteOffset: place } : null);
+    }
     structure.chooseMode(document.documentId, mode);
   };
   /** Shows the text at a byte for now (Show in Raw, or a problem Tree cannot get past). */
@@ -1211,14 +1224,20 @@ export function App() {
   };
   const toggleStructureMode = () => {
     if (!activeDocument?.capabilities?.structure) {
-      setStatus("Tree is available for property lists and XML");
+      setStatus("Tree is available for property lists, binary property lists and XML");
       return;
     }
     void chooseStructureMode(activeDocument, structure.modeOf(activeDocument) === "tree" ? "raw" : "tree");
   };
-  const toggleViewMode = (documentId: string) => {
+  /** The hexadecimal switch: Hex, or back to text. From a binary property list's Tree it shows Hex. */
+  const toggleViewMode = (document: DocumentSummary) => {
+    const showing = displayFor(document);
+    if (document.capabilities?.structure?.kind === "bplist" && showing === "tree") {
+      void chooseStructureMode(document, "raw");
+      return;
+    }
     setViewModes((current) => ({
-      ...current, [documentId]: current[documentId] === "hex" ? "text" : "hex",
+      ...current, [document.documentId]: showing === "hex" ? "text" : "hex",
     }));
   };
 
@@ -1428,7 +1447,7 @@ export function App() {
       if (command.id === "workbench.toggleEditorMode") {
         if (!activeDocument) { setStatus("Open a document before changing editor mode"); return; }
         await executeCommand({ id: command.id, context: { windowId: "main" }, arguments: {} });
-        toggleViewMode(activeDocument.documentId);
+        toggleViewMode(activeDocument);
         return;
       }
       if (command.id === "file.reload") return void requestReload(activeDocument);
@@ -1786,8 +1805,9 @@ export function App() {
 
   const renderView = (document: DocumentSummary, pane: PaneNode, active: boolean, ordinal: number, total: number) => {
     const viewId = total > 1 ? `pane ${ordinal}` : "primary";
-    const structureMode = structure.modeOf(document);
-    if (viewModes[document.documentId] !== "hex" && structureMode === "tree") {
+    const display = displayFor(document);
+    const structureKind = document.capabilities?.structure?.kind;
+    if (display === "tree") {
       return <StructureView key={`${pane.id}-tree-${documentEpochs[document.documentId] ?? 0}`} document={document}
         active={active} onStatus={setStatus}
         onChooseMode={(mode) => void chooseStructureMode(document, mode)}
@@ -1797,9 +1817,13 @@ export function App() {
         onFindNext={(previous) => sendEditorAction(previous ? "findPrevious" : "findNext")}
         onDocumentChange={upsertDocument} />;
     }
-    return viewModes[document.documentId] === "hex"
+    return display === "hex"
       ? <HexViewport key={`${pane.id}-${macroRefreshVersion}-${documentEpochs[document.documentId] ?? 0}`} document={document} onDocumentChange={upsertDocument}
-          onStatus={setStatus} viewId={pane.id} />
+          onStatus={setStatus} viewId={pane.id}
+          revealOffset={active && revealTarget?.documentId === document.documentId ? revealTarget.byteOffset : undefined}
+          modeSwitch={structureKind === "bplist"
+            ? <StructureModeSwitch mode="raw" kind="bplist" onChoose={(mode) => void chooseStructureMode(document, mode)} />
+            : undefined} />
       : <EditorViewport key={`${pane.id}-${macroRefreshVersion}-${documentEpochs[document.documentId] ?? 0}`} document={document} onDocumentChange={upsertDocument}
           onStatus={setStatus} viewId={viewId} autoFocus={active}
           lineHeight={zoomedFontSize * preferences.lineHeight} languages={languages}
@@ -1814,8 +1838,9 @@ export function App() {
           onCaret={active ? (position) => setCaret(position ? { ...position, documentId: document.documentId } : null) : undefined}
           onMarkdownView={active ? (viewing) => setMarkdownViewing(viewing ? document.documentId : null) : undefined}
           onToggleReadOnly={() => void toggleReadOnly(document.documentId)}
-          onToggleHexMode={() => toggleViewMode(document.documentId)}
-          structureMode={structureMode ?? undefined}
+          onToggleHexMode={() => toggleViewMode(document)}
+          structureMode={structure.modeOf(document) ?? undefined}
+          structureKind={structureKind}
           onChooseStructureMode={(mode) => void chooseStructureMode(document, mode)}
           onCopyPath={() => copyPath(document)}
           onClipboardText={rememberClipboard}
@@ -1931,9 +1956,9 @@ export function App() {
             tooltip={terminal.alive ? "Hiding keeps the shell running" : "Start a shell in the integrated terminal"}
             pressed={terminal.open} disabled={!sessionReady}
             onClick={terminal.toggle} />
-          {activeDocument ? <IconButton icon={viewModes[activeDocument.documentId] === "hex" ? "editor" : "hex"}
-            label={viewModes[activeDocument.documentId] === "hex" ? "Show text editor" : "Show hexadecimal editor"}
-            onClick={() => toggleViewMode(activeDocument.documentId)} /> : null}
+          {activeDocument ? <IconButton icon={displayFor(activeDocument) === "hex" ? "editor" : "hex"}
+            label={displayFor(activeDocument) === "hex" ? "Show text editor" : "Show hexadecimal editor"}
+            onClick={() => toggleViewMode(activeDocument)} /> : null}
         </WorkTabs>
         {problemsOpen && activeDocument ? <ProblemsPanel document={activeDocument}
           problems={activeProblems?.problems ?? []}

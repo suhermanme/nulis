@@ -144,7 +144,7 @@ pub struct DocumentCapabilities {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StructureCapability {
-    /// "plist" or "xml".
+    /// "plist", "xml" or "bplist" (a binary property list, read-only).
     pub kind: String,
     /// "tree" or "raw": the mode shown until the user chooses one.
     pub default_mode: String,

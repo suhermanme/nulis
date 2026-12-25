@@ -462,7 +462,7 @@ Supported languages: AppleScript, Bash and other shells, Batch, C, C++, C#, CSS,
 
 - **CSV and TSV** files color each column differently, so a column keeps its color all the way down. Quoted fields may hold the separator, doubled quotes (`""`), and line breaks; text after a closing quote is marked as an error. For `.csv` files Nulis takes the separator from the first line: comma, semicolon, tab, or `|`. TSV (`.tsv`, `.tab`) always uses tabs.
 - **YAML** also marks document separators (`---`, `...`), anchors and aliases (`&name`, `*name`), tags (`!Ref`, `!!str`), block text after `|` or `>`, and quoted keys.
-- A **binary property list** (a `.plist` file in Apple's binary format) or a **compiled AppleScript** (`.scpt`) is not text: it opens read-only in the hexadecimal editor, and the status bar says why. XML property lists and AppleScript source (`.applescript`) open as text as usual.
+- A **binary property list** (a `.plist` file in Apple's binary format) is not text: it opens read-only as a Tree, with the hexadecimal editor one click away (see [Binary property lists](#binary-property-lists)). A **compiled AppleScript** (`.scpt`) opens read-only in the hexadecimal editor, and the status bar says why. XML property lists and AppleScript source (`.applescript`) open as text as usual.
 
 #### Text encoding
 
@@ -565,6 +565,7 @@ A property list (`.plist`) or XML document can also be shown as a **Tree**: one 
 | Kind | Rows |
 | --- | --- |
 | Property list | **Key**, **Type**, and **Value** for every value. Array items show their position (`0`, `1`, …); dictionaries and arrays show how many items they hold. |
+| Binary property list | As a property list, read-only. It also shows **UID** rows (the object references `NSKeyedArchiver` writes) and **Null** rows. |
 | XML | Elements, with their attributes (`@lang`) and simple text as children. Names keep their namespace prefixes as written. Comments, CDATA sections, processing instructions, and the DOCTYPE are rows of their own. An element that mixes text and child elements is shown read-only. Text is shown without the spaces and line breaks around it, unless `xml:space="preserve"` applies; an attribute value is shown as an XML parser reads it, with each tab or line break written in it shown as a space. |
 
 | Action | How |
@@ -628,6 +629,15 @@ Some rows are edited in Raw. Pressing **Enter** on them explains why and offers 
 
 Characters XML does not allow are refused, as in a property list, and the reason names the character. Each edit is one undo step. Before anything changes, Nulis reads the edited value back and refuses the edit if it would not read exactly as typed, and checks that the file is still well-formed.
 
+#### Binary property lists
+
+A property list in Apple's binary format (`bplist00`) opens as a read-only **Tree**. Its other view is the hexadecimal editor: the switch says **Tree | Hex**, and **Show in Hex** in the row menu or the Tree toolbar shows the row's object in the bytes, with the caret on its first byte. Tree or Hex is remembered for the file in the session, like Tree or Raw; older versions of Nulis open the file in the hexadecimal editor, as before.
+
+- Every type is shown: dictionaries, arrays, strings (accents and emoji included), integers of any size and sign, reals, dates (also before 1970, to the microsecond, in UTC), data (as Base64, like `<data>`), true and false, UIDs from `NSKeyedArchiver` files, and null.
+- **Copy Value**, **Copy Path** and the filter work as for any property list. Nothing in Tree edits a binary property list, and the text tools are not offered.
+- An object that several dictionaries or arrays share is a row in each place. A small file can therefore stand for very many rows; Tree stops at 1,000,000 rows and says so.
+- A damaged file (a trailer, offset or length that does not fit the file, an object that contains itself, a dictionary key that is not a string, a type Nulis does not read) opens in the hexadecimal editor at the problem, and the status bar gives the reason. Nulis reads version `00` of the format, which is the one Apple and Python write.
+
 #### What Tree changes
 
 Apart from its own edits, Tree does not change the text. Commands that change the text by line, selection or caret are switched off while Tree shows, because the text they would change is not on screen: the Format menu's line, case, indentation, comment, sorting, number and column commands, line ending conversion, Delete Bookmarked Lines, Toggle Bookmark, Paste from History, and the like. Menus and the toolbar show them disabled, and the command palette marks them **Switch to Raw**. Click **Raw** to use them.
@@ -636,7 +646,7 @@ Everything that shows a place in the text switches the document to Raw for the m
 
 Switching keeps your place: going to Raw puts the caret at the selected row, and going to Tree selects the row at the caret with the rows above it expanded. After an edit in Raw, Tree reads the document again and keeps rows expanded where it can tell they are the same: a dictionary entry by its key, an array item or element by its position when the number of items around it has not changed. A row it is not sure about is collapsed.
 
-When the document cannot be read as a tree (it has an error, is larger than 8 MiB, has more than 1,000,000 rows, or is nested more than 1,000 levels deep), it opens in Raw with the caret at the problem and the status bar says why. If an edit in Raw breaks a document while another pane shows it as a Tree, that pane shows the reason and **Show in Raw** instead. Binary property lists still open read-only in the hexadecimal editor. Tree never loads external entities or files named in a DOCTYPE; an entity the document defines itself is shown as written.
+When the document cannot be read as a tree (it has an error, is larger than 8 MiB, has more than 1,000,000 rows, or is nested more than 1,000 levels deep), it opens in Raw with the caret at the problem and the status bar says why. If an edit in Raw breaks a document while another pane shows it as a Tree, that pane shows the reason and **Show in Raw** instead. Tree never loads external entities or files named in a DOCTYPE; an entity the document defines itself is shown as written.
 
 ### Hexadecimal editor
 
