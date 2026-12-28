@@ -3230,3 +3230,22 @@ describe("Tree and Raw", () => {
     await savedAfter((session) => expect(session?.structureModes).toEqual({ "path:/tmp/Info.plist": "raw" }));
   });
 });
+
+test("a second change by another program is asked about after Keep Mine", async () => {
+  vi.mocked(isTauri).mockReturnValue(true);
+  await openDocuments("First");
+  const focus = async () => { act(() => { window.dispatchEvent(new Event("focus")); }); await settle(); };
+  const change = { documentId: "document-1", path: "/tmp/First", kind: "modified", dirty: true };
+  const kept = { documentId: "document-1", name: "First", byteLen: "0", revision: "0", encoding: "utf8", sourcePath: "/tmp/First" };
+  responses["editor.keepExternalVersion"] = [kept];
+  const name = "First was changed by another program";
+  responses["editor.externalChanges"] = [[{ ...change, stamp: "first" }]];
+  await focus();
+  fireEvent.click(within(await screen.findByRole("dialog", { name })).getByRole("button", { name: "Keep Mine" }));
+  await settle();
+  await focus();
+  expect(screen.queryByRole("dialog", { name })).not.toBeInTheDocument();
+  responses["editor.externalChanges"] = [[{ ...change, stamp: "second" }]];
+  await focus();
+  expect(await screen.findByRole("dialog", { name })).toBeInTheDocument();
+});
