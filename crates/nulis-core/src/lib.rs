@@ -1444,6 +1444,12 @@ impl NulisCore {
             .markdown_preview_image(document_id, relative_path)
     }
 
+    /// Checkpoints every document with unsaved edits; see
+    /// [`DocumentManager::checkpoint_unsaved`].
+    pub fn checkpoint_unsaved(&self) {
+        self.documents.checkpoint_unsaved();
+    }
+
     /// Reports whether any document has unsaved edits.
     ///
     /// # Errors

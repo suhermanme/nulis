@@ -723,6 +723,8 @@ export interface ExternalChange {
   path: string;
   kind: "modified" | "deleted";
   dirty: boolean;
+  /** Differs for every new change, so each one is asked about once. */
+  stamp: string;
 }
 
 /** A file's size and modification time when it was previewed. */

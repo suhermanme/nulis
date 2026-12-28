@@ -655,7 +655,8 @@ fn install_native_menu(app: &tauri::AppHandle, entries: &[NativeMenuEntry]) -> t
     let close_window = MenuItemBuilder::with_id(CLOSE_WINDOW_MENU_ID, "Close Window")
         .accelerator("CmdOrCtrl+Shift+W")
         .build(app)?;
-    #[cfg(not(target_os = "macos"))]
+    // Nulis's own Quit on every system: the one macOS provides ends the
+    // application at once, without asking about unsaved documents.
     let quit = MenuItemBuilder::with_id(QUIT_MENU_ID, "Quit Nulis")
         .accelerator("CmdOrCtrl+Q")
         .build(app)?;
@@ -731,6 +732,9 @@ fn install_native_menu(app: &tauri::AppHandle, entries: &[NativeMenuEntry]) -> t
             )?;
             application.insert(&PredefinedMenuItem::separator(app)?, 1)?;
             application.insert(&settings_item(app)?, 2)?;
+            let system_quit = application.items()?.len().saturating_sub(1);
+            let _ = application.remove_at(system_quit)?;
+            application.append(&quit)?;
         }
     }
     #[cfg(all(
@@ -1141,6 +1145,14 @@ fn handle_run_event(app: &tauri::AppHandle, event: tauri::RunEvent) {
                 .map(|path| path.display().to_string())
                 .collect();
             open_launch_paths(app, paths);
+        }
+        // Quitting from the Dock, logging out and shutting down end the
+        // application without closing its window, so nothing can be asked:
+        // what is unsaved is offered for recovery at the next start.
+        tauri::RunEvent::Exit => {
+            if let Some(core) = app.try_state::<NulisCore>() {
+                core.checkpoint_unsaved();
+            }
         }
         _ => {}
     }

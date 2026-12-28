@@ -1365,8 +1365,14 @@ fn opens_a_file_with_a_persistent_disk_add_buffer() {
         })
         .expect("viewport");
     assert_eq!(viewport.lines[0].text, "file-backed");
-    assert_eq!(fs::read_dir(session_root).expect("sessions").count(), 1);
+    let stores = fs::read_dir(&session_root)
+        .expect("sessions")
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "add"))
+        .count();
+    assert_eq!(stores, 1);
     drop(manager);
+    assert_eq!(fs::read_dir(&session_root).expect("sessions").count(), 0);
     fs::remove_dir_all(fixture).expect("cleanup");
 }
 

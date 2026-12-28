@@ -4,12 +4,13 @@
 
 use super::{
     recovery_manifest_path, remove_if_present, summary, DocumentId, DocumentManager,
-    DocumentSummary, EditorError, Selection, SparseNavigationIndex, DEFAULT_HISTORY_BUDGET,
+    DocumentSummary, EditorError, EditorSession, Selection, SparseNavigationIndex,
+    DEFAULT_HISTORY_BUDGET,
 };
 use crate::line_changes::ChangeTracker;
 use nulis_document::{Document, PieceTable};
-use nulis_filesystem::{fingerprint, FileFingerprint};
-use nulis_large_file::{DiskAppendStore, FileSource};
+use nulis_filesystem::{fingerprint, FileFingerprint, StableSource};
+use nulis_large_file::DiskAppendStore;
 use serde::Serialize;
 use std::{
     collections::VecDeque,
@@ -33,47 +34,30 @@ pub struct ExternalChange {
     pub kind: ExternalChangeKind,
     /// The document has edits that a Reload would discard.
     pub dirty: bool,
+    /// Differs for every new change, so each one can be asked about once.
+    pub stamp: String,
 }
 
 /// A freshly opened local file: its document, fingerprint, and edit store.
 pub(super) struct OpenedSource {
-    source: FileSource,
-    additions: DiskAppendStore,
+    pub document: Document,
+    pub source: StableSource,
     pub fingerprint: Option<FileFingerprint>,
     pub additions_path: PathBuf,
 }
 
-impl OpenedSource {
-    /// The document over the opened file, starting at `revision`. A reload
-    /// continues past the old revision, so a request made before it is
-    /// refused as stale instead of matching the new file.
-    pub(super) fn into_document(
-        self,
-        revision: u64,
-    ) -> (Document, Option<FileFingerprint>, PathBuf) {
-        let table = PieceTable::rebased(
-            std::sync::Arc::new(self.source),
-            Box::new(self.additions),
-            revision,
-        );
-        (
-            Document::new(table, DEFAULT_HISTORY_BUDGET),
-            self.fingerprint,
-            self.additions_path,
-        )
-    }
-}
-
 impl DocumentManager {
-    /// Opens `path` as a disk-backed file without reading its content.
+    /// Opens `path` as a disk-backed file, starting at revision 0.
     pub(super) fn open_source(&self, path: &Path) -> Result<OpenedSource, EditorError> {
         let fingerprint_before = fingerprint(path).map_err(|error| EditorError::io(&error))?;
-        let source = FileSource::open(path).map_err(|error| EditorError::io(&error))?;
+        fs::create_dir_all(&self.session_root).map_err(|error| EditorError::io(&error))?;
+        let source = StableSource::open(path, &self.session_root)
+            .map_err(|error| EditorError::io(&error))?;
+        let reader = source.reader().map_err(|error| EditorError::io(&error))?;
         let source_fingerprint = fingerprint(path).map_err(|error| EditorError::io(&error))?;
         if fingerprint_before != source_fingerprint || source_fingerprint.is_none() {
             return Err(EditorError::SourceChangedWhileOpening);
         }
-        fs::create_dir_all(&self.session_root).map_err(|error| EditorError::io(&error))?;
         let temporary = tempfile::Builder::new()
             .prefix("document-")
             .suffix(".add")
@@ -90,9 +74,10 @@ impl DocumentManager {
                 return Err(EditorError::io(&error));
             }
         };
+        let table = PieceTable::new(std::sync::Arc::new(reader), Box::new(additions));
         Ok(OpenedSource {
+            document: Document::new(table, DEFAULT_HISTORY_BUDGET),
             source,
-            additions,
             fingerprint: source_fingerprint,
             additions_path,
         })
@@ -112,18 +97,24 @@ impl DocumentManager {
             .iter()
             .filter_map(|(id, session)| {
                 let path = session.source_path.as_ref()?;
-                let expected = session.source_fingerprint.as_ref()?;
+                // None once a removed file was kept: it is news if it comes back.
+                let expected = session.source_fingerprint.as_ref();
                 // A file that cannot be examined right now is not reported.
-                let kind = match fingerprint(path) {
-                    Ok(None) => ExternalChangeKind::Deleted,
-                    Ok(Some(current)) if current != *expected => ExternalChangeKind::Modified,
-                    _ => return None,
+                let current = fingerprint(path).ok()?;
+                if current.as_ref() == expected {
+                    return None;
+                }
+                let kind = if current.is_none() {
+                    ExternalChangeKind::Deleted
+                } else {
+                    ExternalChangeKind::Modified
                 };
                 Some(ExternalChange {
                     document_id: id.clone(),
                     path: path.to_string_lossy().into_owned(),
                     kind,
                     dirty: !session.document.is_clean(),
+                    stamp: format!("{expected:?} {current:?}"),
                 })
             })
             .collect::<Vec<_>>();
@@ -133,10 +124,12 @@ impl DocumentManager {
 
     /// Keeps the editor's version of a document whose file changed outside:
     /// the change is no longer reported, and the next Save replaces the file
-    /// (or creates it again if it was removed).
+    /// (or creates it again if it was removed). The document counts as
+    /// unsaved from then on, because the disk no longer holds its text.
     ///
     /// # Errors
-    /// Returns an error for an unknown document or one without a local file.
+    /// Returns an error for an unknown document, one without a local file, or
+    /// one whose bytes were overwritten before Nulis had a copy of them.
     pub fn keep_external_version(
         &self,
         document_id: &DocumentId,
@@ -152,7 +145,18 @@ impl DocumentManager {
             .source_path
             .clone()
             .ok_or(EditorError::SavePathRequired)?;
-        session.source_fingerprint = fingerprint(&path).map_err(|error| EditorError::io(&error))?;
+        let current = fingerprint(&path).map_err(|error| EditorError::io(&error))?;
+        if current != session.source_fingerprint {
+            if !session.source.is_intact() {
+                return Err(EditorError::SourceOverwritten);
+            }
+            // Without a copy (a very large file) the text is still right, but
+            // checkpoints are refused instead of pointing at the wrong bytes.
+            let _ = keep_source_bytes(session);
+            session.source_fingerprint = current;
+            session.file_diverged = true;
+            session.document.mark_unsaved();
+        }
         Ok(summary(document_id, session))
     }
 
@@ -199,15 +203,20 @@ impl DocumentManager {
         };
         // Never reuse a revision: the reloaded text is a new revision of this document.
         let revision = session.document.table().revision().wrapping_add(1);
-        let (document, source_fingerprint, additions_path) = opened.into_document(revision);
-        let len = document.table().len();
+        let len = opened.document.table().len();
         let read_only = session.document.is_read_only();
-        let old_additions = session.additions_path.replace(additions_path);
-        session.document = document;
+        let old_additions = session.additions_path.replace(opened.additions_path);
+        session.document = opened.document;
+        session.document.table_mut().set_revision(revision);
         if read_only {
             session.document.set_read_only(true);
         }
-        session.source_fingerprint = source_fingerprint;
+        session.source_fingerprint = opened.fingerprint;
+        session.source = opened.source;
+        session.file_diverged = false;
+        if let Some(kept) = session.kept_path.take() {
+            let _ = remove_if_present(&kept);
+        }
         let clamp = |offset: u64| offset.min(len);
         session.selections = session
             .selections
@@ -237,6 +246,34 @@ impl DocumentManager {
         Ok(result)
     }
 }
+
+/// Gives the document its own named copy of the bytes it reads from, next to
+/// its edit store, for a file that no longer holds them.
+pub(super) fn keep_source_bytes(session: &mut EditorSession) -> Result<PathBuf, EditorError> {
+    if let Some(path) = &session.kept_path {
+        return Ok(path.clone());
+    }
+    let path = session
+        .additions_path
+        .as_ref()
+        .ok_or_else(|| EditorError::Recovery("no persistent edit store".into()))?
+        .with_extension(KEPT_EXTENSION);
+    let copied = session.source.is_intact()
+        && session
+            .source
+            .write_copy(&path)
+            .map_err(|error| EditorError::io(&error))?;
+    if !copied {
+        return Err(EditorError::Recovery(
+            "the original file changed and is too large to copy; save to protect your edits".into(),
+        ));
+    }
+    session.kept_path = Some(path.clone());
+    Ok(path)
+}
+
+/// File name extension of a document's own copy of its original bytes.
+pub(super) const KEPT_EXTENSION: &str = "kept";
 
 #[cfg(test)]
 mod tests {
@@ -324,6 +361,82 @@ mod tests {
             .save(&opened.document_id, edited.revision)
             .expect("save");
         assert_eq!(fs::read_to_string(&path).expect("saved"), "mine disk");
+    }
+
+    #[test]
+    fn keeping_the_editor_version_survives_a_rewrite_in_place() {
+        for theirs in ["XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX", "short"] {
+            let root = tempfile::tempdir().expect("root");
+            let path = root.path().join("notes.txt");
+            fs::write(&path, "line one\nline two").expect("file");
+            let manager = DocumentManager::new(root.path().join("sessions"));
+            let opened = manager.open_file(&path).expect("open");
+            let id = opened.document_id.clone();
+            let edited = manager
+                .insert_text(&id, opened.revision, "mine\n", false)
+                .expect("edit");
+            thread::sleep(Duration::from_millis(20));
+            fs::write(&path, theirs).expect("rewrite in place");
+            assert_eq!(text(&manager, &id), "mine\nline one\nline two");
+            manager.keep_external_version(&id).expect("keep");
+            assert_eq!(text(&manager, &id), "mine\nline one\nline two");
+            manager.save(&id, edited.revision).expect("save");
+            assert_eq!(
+                fs::read_to_string(&path).expect("saved"),
+                "mine\nline one\nline two"
+            );
+        }
+    }
+
+    #[test]
+    fn a_kept_document_counts_as_unsaved_and_recovers_its_own_text() {
+        let root = tempfile::tempdir().expect("root");
+        let path = root.path().join("notes.txt");
+        let sessions = root.path().join("sessions");
+        fs::write(&path, "as opened").expect("file");
+        let recovery_id = {
+            let manager = DocumentManager::new(sessions.clone());
+            let id = manager.open_file(&path).expect("open").document_id;
+            thread::sleep(Duration::from_millis(20));
+            fs::write(&path, "theirs").expect("rewrite in place");
+            assert!(manager.keep_external_version(&id).expect("keep").dirty);
+            manager.checkpoint_recovery(&id).expect("checkpoint");
+            manager.summary(&id).expect("summary").recovery_id
+        }
+        .expect("recovery id");
+        let manager = DocumentManager::new(sessions.clone());
+        assert!(!manager.recovery_candidates().expect("candidates")[0].source_changed);
+        let restored = manager.restore_recovery(&recovery_id).expect("restore");
+        assert_eq!(text(&manager, &restored.document_id), "as opened");
+        assert_eq!(manager.external_changes().expect("check").len(), 0);
+        manager
+            .save(&restored.document_id, restored.revision)
+            .expect("save");
+        assert_eq!(fs::read_to_string(&path).expect("saved"), "as opened");
+        let left = fs::read_dir(&sessions)
+            .expect("sessions")
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "kept"))
+            .count();
+        assert_eq!(left, 0, "saving removes the copy");
+    }
+
+    #[test]
+    fn every_outside_change_has_its_own_stamp() {
+        let root = tempfile::tempdir().expect("root");
+        let path = root.path().join("notes.txt");
+        fs::write(&path, "one").expect("file");
+        let manager = DocumentManager::default();
+        let id = manager.open_file(&path).expect("open").document_id;
+        let mut stamps = std::collections::BTreeSet::new();
+        for next in ["second", "third one"] {
+            rewrite(&path, next);
+            let changes = manager.external_changes().expect("check");
+            assert_eq!(changes, manager.external_changes().expect("same change"));
+            stamps.insert(changes[0].stamp.clone());
+            manager.keep_external_version(&id).expect("keep");
+        }
+        assert_eq!(stamps.len(), 2);
     }
 
     #[test]

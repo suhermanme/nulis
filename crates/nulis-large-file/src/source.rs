@@ -22,6 +22,18 @@ impl FileSource {
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
         let path = path.as_ref();
         let file = OpenOptions::new().read(true).open(path)?;
+        Self::from_handle(path.to_path_buf(), file)
+    }
+
+    /// Reads an already open file, which may no longer have a name.
+    ///
+    /// # Errors
+    /// Returns an I/O error when its metadata cannot be read or it is not a regular file.
+    pub fn from_file(file: File) -> io::Result<Self> {
+        Self::from_handle(PathBuf::new(), file)
+    }
+
+    fn from_handle(path: PathBuf, file: File) -> io::Result<Self> {
         let metadata = file.metadata()?;
         if !metadata.is_file() {
             return Err(io::Error::new(
@@ -30,7 +42,7 @@ impl FileSource {
             ));
         }
         Ok(Self {
-            path: path.to_path_buf(),
+            path,
             file,
             len: metadata.len(),
         })

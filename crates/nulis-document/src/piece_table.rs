@@ -265,6 +265,13 @@ impl PieceTable {
     pub fn advance_revision(&mut self) {
         self.revision = self.revision.wrapping_add(1);
     }
+
+    /// Continues from another table's revision, for a document whose file was
+    /// read again: a request made against the old text is refused as stale.
+    pub fn set_revision(&mut self, revision: u64) {
+        self.revision = revision;
+    }
+
     #[must_use]
     pub fn piece_count(&self) -> usize {
         count_nodes(&self.root)
@@ -626,14 +633,22 @@ fn collect_pieces(root: &Link, pieces: &mut Vec<PieceSnapshot>) {
         return;
     };
     collect_pieces(&node.left, pieces);
-    pieces.push(PieceSnapshot {
-        source: match node.piece.store {
-            StoreKind::Original => PieceSource::Original,
-            StoreKind::Add => PieceSource::Add,
-        },
-        offset: node.piece.offset,
-        len: node.piece.len,
-    });
+    let source = match node.piece.store {
+        StoreKind::Original => PieceSource::Original,
+        StoreKind::Add => PieceSource::Add,
+    };
+    // Each typed key is a piece of its own; text typed in one go is one range
+    // of the store, so the snapshot stays small however long the typing.
+    match pieces.last_mut() {
+        Some(last) if last.source == source && last.offset + last.len == node.piece.offset => {
+            last.len += node.piece.len;
+        }
+        _ => pieces.push(PieceSnapshot {
+            source,
+            offset: node.piece.offset,
+            len: node.piece.len,
+        }),
+    }
     collect_pieces(&node.right, pieces);
 }
 

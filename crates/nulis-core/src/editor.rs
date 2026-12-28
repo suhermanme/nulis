@@ -3,9 +3,9 @@ use crate::line_changes::{ChangeHistory, ChangeTracker, LineChange, LineChangeSt
 use crate::plugin_languages::PluginLanguageSync;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use nulis_document::{Document, PieceTable};
-use nulis_filesystem::{fingerprint, save_atomic, FileFingerprint};
+use nulis_filesystem::{fingerprint, save_atomic, FileFingerprint, StableSource};
 use nulis_language::CapabilityRegistry;
-use nulis_large_file::{DiskAppendStore, FileSource};
+use nulis_large_file::DiskAppendStore;
 pub use nulis_search::{SearchMode, SearchOptions};
 use nulis_syntax::{LanguageId, LanguageRegistry};
 use serde::{Deserialize, Serialize};
@@ -175,6 +175,13 @@ struct EditorSession {
     name: String,
     source_path: Option<PathBuf>,
     source_fingerprint: Option<FileFingerprint>,
+    /// Where the unedited parts of the text are read from.
+    source: StableSource,
+    /// Nulis's own named copy of `source`, made once the file no longer holds
+    /// it, so a checkpoint has bytes to recover from.
+    kept_path: Option<PathBuf>,
+    /// The file was changed outside and the editor's version was kept.
+    file_diverged: bool,
     original_path: Option<PathBuf>,
     additions_path: Option<PathBuf>,
     recovery_id: Option<String>,
@@ -284,6 +291,9 @@ impl Drop for DocumentManager {
                 if let Some(path) = &session.original_path {
                     let _ = fs::remove_file(path);
                 }
+                if let Some(path) = &session.kept_path {
+                    let _ = fs::remove_file(path);
+                }
             }
         }
     }
@@ -322,20 +332,8 @@ impl DocumentManager {
         let starts_clean = initial_text.is_empty();
         let initial_bytes = initial_text.into_bytes();
         fs::create_dir_all(&self.session_root).map_err(|error| EditorError::io(&error))?;
-        let base = tempfile::Builder::new()
-            .prefix("document-")
-            .suffix(".base")
-            .tempfile_in(&self.session_root)
-            .map_err(|error| EditorError::io(&error))?;
-        let (mut base_file, original_path) =
-            base.keep().map_err(|error| EditorError::io(&error.error))?;
-        base_file
-            .write_all(&initial_bytes)
-            .and_then(|()| base_file.sync_all())
-            .map_err(|error| EditorError::io(&error))?;
-        drop(base_file);
-        let source_fingerprint =
-            fingerprint(&original_path).map_err(|error| EditorError::io(&error))?;
+        let (original_path, source_fingerprint, source) =
+            create_base_file(&self.session_root, &initial_bytes)?;
         let additions = tempfile::Builder::new()
             .prefix("document-")
             .suffix(".add")
@@ -347,12 +345,12 @@ impl DocumentManager {
         drop(additions_file);
         let additions =
             DiskAppendStore::open(&additions_path).map_err(|error| EditorError::io(&error))?;
-        let source = FileSource::open(&original_path).map_err(|error| EditorError::io(&error))?;
+        let reader = source.reader().map_err(|error| EditorError::io(&error))?;
         let number = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let id = DocumentId(format!("document-{number}"));
         let language_id = self.languages().detect_path(Path::new(&name));
         let mut document = Document::new(
-            PieceTable::new(std::sync::Arc::new(source), Box::new(additions)),
+            PieceTable::new(std::sync::Arc::new(reader), Box::new(additions)),
             DEFAULT_HISTORY_BUDGET,
         );
         if !starts_clean {
@@ -392,6 +390,9 @@ impl DocumentManager {
                     name,
                     source_path: None,
                     source_fingerprint,
+                    source,
+                    kept_path: None,
+                    file_diverged: false,
                     original_path: Some(original_path),
                     additions_path: Some(additions_path),
                     recovery_id: Some(recovery_id),
@@ -546,8 +547,8 @@ impl DocumentManager {
     /// # Errors
     /// Returns an error if the source or persistent session storage cannot be opened.
     pub fn open_file(&self, path: &Path) -> Result<DocumentSummary, EditorError> {
-        let (mut document, source_fingerprint, additions_path) =
-            self.open_source(path)?.into_document(0);
+        let opened = self.open_source(path)?;
+        let mut document = opened.document;
         let number = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let id = DocumentId(format!("document-{number}"));
         let name = path.file_name().map_or_else(
@@ -577,9 +578,12 @@ impl DocumentManager {
         let session = EditorSession {
             name,
             source_path: Some(path.to_path_buf()),
-            source_fingerprint,
+            source_fingerprint: opened.fingerprint,
+            source: opened.source,
+            kept_path: None,
+            file_diverged: false,
             original_path: None,
-            additions_path: Some(additions_path),
+            additions_path: Some(opened.additions_path),
             recovery_id: None,
             document,
             encoding: TextEncoding::Utf8,
@@ -630,6 +634,10 @@ impl DocumentManager {
             .source_path
             .clone()
             .ok_or(EditorError::SavePathRequired)?;
+        // Never write another program's bytes as if they were this document's.
+        if !session.source.is_intact() {
+            return Err(EditorError::SourceOverwritten);
+        }
         let saved = save_atomic(&destination, session.source_fingerprint.as_ref(), |file| {
             session.document.table().write_to(file)
         })
@@ -676,6 +684,10 @@ impl DocumentManager {
         } else {
             fingerprint(destination).map_err(|error| EditorError::io(&error))?
         };
+        // Never write another program's bytes as if they were this document's.
+        if !session.source.is_intact() {
+            return Err(EditorError::SourceOverwritten);
+        }
         let saved = save_atomic(destination, expected.as_ref(), |file| {
             session.document.table().write_to(file)
         })
@@ -726,6 +738,9 @@ impl DocumentManager {
             let _ = remove_if_present(&path);
         }
         if let Some(path) = session.original_path {
+            let _ = remove_if_present(&path);
+        }
+        if let Some(path) = session.kept_path {
             let _ = remove_if_present(&path);
         }
         Ok(())
@@ -1484,12 +1499,37 @@ enum HistoryDirection {
     Redo,
 }
 
+/// Writes a new document's initial text to a file of its own.
+fn create_base_file(
+    session_root: &Path,
+    bytes: &[u8],
+) -> Result<(PathBuf, Option<FileFingerprint>, StableSource), EditorError> {
+    let base = tempfile::Builder::new()
+        .prefix("document-")
+        .suffix(".base")
+        .tempfile_in(session_root)
+        .map_err(|error| EditorError::io(&error))?;
+    let (mut base_file, original_path) =
+        base.keep().map_err(|error| EditorError::io(&error.error))?;
+    base_file
+        .write_all(bytes)
+        .and_then(|()| base_file.sync_all())
+        .map_err(|error| EditorError::io(&error))?;
+    drop(base_file);
+    let source_fingerprint =
+        fingerprint(&original_path).map_err(|error| EditorError::io(&error))?;
+    let source = StableSource::open_own(&original_path).map_err(|error| EditorError::io(&error))?;
+    Ok((original_path, source_fingerprint, source))
+}
+
 fn rebase_saved_session(
     session: &mut EditorSession,
     session_root: &Path,
     destination: &Path,
 ) -> Result<(), EditorError> {
-    let source = FileSource::open(destination).map_err(|error| EditorError::io(&error))?;
+    let source =
+        StableSource::open(destination, session_root).map_err(|error| EditorError::io(&error))?;
+    let reader = source.reader().map_err(|error| EditorError::io(&error))?;
     if fingerprint(destination).map_err(|error| EditorError::io(&error))?
         != session.source_fingerprint
     {
@@ -1508,7 +1548,9 @@ fn rebase_saved_session(
         DiskAppendStore::open(&additions_path).map_err(|error| EditorError::io(&error))?;
     session
         .document
-        .rebase_saved_source(std::sync::Arc::new(source), Box::new(additions));
+        .rebase_saved_source(std::sync::Arc::new(reader), Box::new(additions));
+    session.source = source;
+    session.file_diverged = false;
     let old_additions = session.additions_path.replace(additions_path);
     let old_original = session.original_path.take();
     session.document.mark_clean();
@@ -1520,6 +1562,9 @@ fn rebase_saved_session(
         if path != destination {
             let _ = fs::remove_file(path);
         }
+    }
+    if let Some(path) = session.kept_path.take() {
+        let _ = fs::remove_file(path);
     }
     if let Some(path) = old_original {
         if path != destination {
@@ -2274,6 +2319,8 @@ pub enum EditorError {
     StateUnavailable,
     #[error("the source changed while it was being opened")]
     SourceChangedWhileOpening,
+    #[error("another program overwrote this large file, so Nulis no longer has the text it opened; reload it, or copy your edits elsewhere first")]
+    SourceOverwritten,
     #[error("this document needs a destination before it can be saved")]
     SavePathRequired,
     #[error("invalid save destination: {0}")]

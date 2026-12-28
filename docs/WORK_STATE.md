@@ -2,7 +2,20 @@
 
 What is true of the repository now. The full history, from M00 to 0.5.2, is in [archive/WORK_STATE_HISTORY.md](archive/WORK_STATE_HISTORY.md); progress by milestone is in [IMPLEMENTATION_TRACKER.md](IMPLEMENTATION_TRACKER.md).
 
-## Released: Nulis 0.7.0 (2026-12-26)
+## Nulis 0.8.0 (being prepared, 2026-12-29)
+
+Branch `release/0.8.0`. Since 0.7.0:
+
+- **Freeze First Line** for CSV and TSV: line 1 stays at the top while the rest scrolls, off by default and remembered (pull request #48).
+- **Markdown files open in View;** new documents and files over 1 MiB open in Edit, and each pane keeps its mode (pull request #48).
+- **Fixed:** the window went blank when a pane had a fractional height, most often after Split Down, and each pane now has its own error boundary; a key pressed as a document appeared could be dropped (both pull request #46); text scrolled sideways covered the line numbers (pull request #48).
+- **Dependencies:** zbus 5.19.1 for RUSTSEC-2026-0724 (pull request #47), and npm minor and patch updates (pull request #36).
+
+IPC protocol 52, unchanged. The owner checked the split fix, Freeze First Line and Markdown opening in View by hand on macOS on 2026-12-29, on local builds that still said 0.7.0. Release notes: [release-notes/v0.8.0.md](release-notes/v0.8.0.md).
+
+To fill in after the release: the tag's commit, the CI run and release run numbers, and the cask's `.dmg` hash.
+
+## Nulis 0.7.0 (2026-12-26)
 
 Tag `v0.7.0` on `58345ca`, the merge of pull request #44 (`release/0.7.0`): [plan 7](IMPROVEMENT_PLAN_7.md), Tree and Raw modes for plist and XML, M56–M59, all accepted by the owner after manual checks on macOS (pull requests #40–#43, merged):
 
@@ -43,7 +56,7 @@ Tag `v0.5.2`: the integrated terminal (resizable panel, the editor's font, a cur
 
 ## Open
 
-- **Owner's checks:** the Windows and Linux checks in [PLATFORM_MATRIX.md](PLATFORM_MATRIX.md), including Tree in 0.7.0. (The online cask audit of 0.7.0 from a local tap passed.)
+- **Owner's checks:** the Windows and Linux checks in [PLATFORM_MATRIX.md](PLATFORM_MATRIX.md), including Tree in 0.7.0 and Freeze First Line in 0.8.0. (The online cask audit of 0.7.0 from a local tap passed.)
 
 ## Verifying a change
 
