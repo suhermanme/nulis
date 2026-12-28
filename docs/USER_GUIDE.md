@@ -83,9 +83,13 @@ If you close a file, a tab, or the window while something is unsaved, Nulis asks
 
 #### How saving works
 
-Nulis never overwrites a file in place. It writes the new content to a temporary file in the same folder, flushes it to disk, checks its length, checks that the original was not changed by another program in the meantime, and only then replaces the original in one step. If anything fails, the original file is untouched. When you opened the file through a symbolic link, the file it points to is saved and the link stays.
+Nulis does not overwrite a file in place. It writes the new content to a temporary file in the same folder, flushes it to disk, checks its length, checks that the original was not changed by another program in the meantime, and only then replaces the original in one step. If anything fails, the original file is untouched. When you opened the file through a symbolic link, the file it points to is saved and the link stays. Extended attributes, such as Finder tags, are kept on macOS and Linux.
+
+The exception, on macOS and Linux, is a file with more than one name (hard links). Replacing it would leave its other names with the old content, so once the new content is complete in the temporary file, Nulis copies it over the original. If that copy is interrupted, the temporary file stays and the message says where it is.
 
 ### Files changed by other programs
+
+Opening a file that is already open shows its tab instead of opening it twice, also through a symbolic link.
 
 Nulis notices when another program changes or removes a file you have open. It checks when its window comes back to the front and every few seconds while it is in front, without reading the file's content.
 
@@ -102,7 +106,7 @@ Nulis runs as a single copy. Starting it again while it is open brings the exist
 
 When you quit, Nulis remembers the open files, the tabs and workspaces with their pane layout, the opened folder, the side bar, and the **Tree | Raw** choice you made for a property list or XML file. They are restored at the next start. A file that no longer exists is skipped, and the status bar says how many could not be restored.
 
-While you work, Nulis records unsaved edits of local and untitled documents shortly after you make them. If the application or the computer stops unexpectedly, the next start offers to **recover** each document that had unsaved work, including untitled ones. You can restore or discard each one. A recovered document counts as unsaved until you save it.
+While you work, Nulis records unsaved edits of local and untitled documents shortly after you make them, and every five seconds while you type without a pause. If the application or the computer stops unexpectedly, the next start offers to **recover** each document that had unsaved work, including untitled ones. You can restore or discard each one. A recovered document counts as unsaved until you save it.
 
 **Quit Nulis** asks about unsaved documents first. Quitting from the Dock on macOS, logging out, or shutting down can end Nulis without that question; it then records the unsaved edits and offers to recover them at the next start.
 
@@ -763,6 +767,7 @@ Click **Plugins** in the main toolbar.
 - **Install from folder…** installs a plugin package from a folder on disk.
 - A newly installed plugin does nothing until you press **Approve requested access**. The panel shows what the plugin asks for. Approval is tied to the exact content of the package: if the plugin's files change, it must be approved again.
 - **Revoke** withdraws approval; **Uninstall** removes the plugin.
+- A plugin that is damaged, made for another version of Nulis, or in conflict with another plugin is listed as **Can't be used**, with the reason. It does not affect the others and can be uninstalled.
 - **Disable** makes an approved plugin inert without revoking it. Each feature the plugin contributes — **Commands**, **Languages**, **Highlight**, **Indentation**, **Completion**, **Snippets** — has its own checkbox, so you can keep a language and turn off, say, only its colors.
 - A plugin that adds a language supplies it as data: file associations, comments, highlighting, indentation, completion, and snippets, with **no JavaScript and no process**. Turning **Languages** off removes the language, its associations, and its providers; an open document then shows as Plain Text until it is reopened.
 

@@ -1,6 +1,8 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
+import { useState } from "react";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import type { DocumentSummary } from "./contracts";
 import { HexViewport } from "./HexViewport";
 import { executeCommand, getHexViewport } from "./ipc";
 
@@ -107,4 +109,48 @@ test("keeps the hexadecimal DOM bounded for a ten-gibibyte document", async () =
   expect(container.querySelector(".hex-virtual-rows")).toHaveStyle({
     height: `${rows.length * 24}px`,
   });
+});
+
+test("digits typed faster than the core answers all arrive, and the view stays where it was", async () => {
+  // 256 rows of zeros; the caret starts at byte 3200 (row 200).
+  const bytes = Array.from({ length: 4096 }, () => 0);
+  let revision = 0;
+  let caret = { byteOffset: "3200", highNibble: true };
+  const refused: string[] = [];
+  const later = () => new Promise((resolve) => setTimeout(resolve, 20));
+  vi.mocked(getHexViewport).mockImplementation(async () => {
+    await later();
+    return {
+      documentId: "document-1", revision: String(revision), documentByteLen: "4096", bytesPerRow: 16,
+      rows: Array.from({ length: 256 }, (_, row) => ({ startByte: String(row * 16), bytes: bytes.slice(row * 16, row * 16 + 16) })),
+      selections: [{ anchorByte: caret.byteOffset, activeByte: caret.byteOffset }],
+    };
+  });
+  const summary = (): DocumentSummary => ({
+    documentId: "document-1", name: "bytes.bin", byteLen: "4096", revision: String(revision), encoding: "utf8",
+  });
+  vi.mocked(executeCommand).mockImplementation((async (request: { id: string; arguments: Record<string, unknown> }) => {
+    await later();
+    const given = request.arguments;
+    if (given.expectedRevision !== String(revision)) { refused.push(request.id); throw new Error("stale revision"); }
+    const at = Number(caret.byteOffset);
+    const nibble = given.nibble as number;
+    bytes[at] = given.highNibble ? nibble * 16 + (bytes[at]! & 15) : (bytes[at]! & 240) + nibble;
+    caret = given.highNibble ? { byteOffset: String(at), highNibble: false } : { byteOffset: String(at + 1), highNibble: true };
+    revision += 1;
+    return { document: summary(), caret };
+  }) as never);
+  function View() {
+    const [shown, setShown] = useState(summary());
+    return <HexViewport document={shown} onDocumentChange={setShown} onStatus={() => undefined} />;
+  }
+  render(<View />);
+  const grid = await screen.findByRole("grid", { name: "bytes.bin hexadecimal editor" });
+  grid.scrollTop = 4700;
+  fireEvent.scroll(grid);
+  for (const key of ["1", "2", "a", "B"]) fireEvent.keyDown(grid, { key });
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 500)); });
+  expect(refused).toEqual([]);
+  expect(bytes.slice(3200, 3202)).toEqual([0x12, 0xab]);
+  expect(grid.scrollTop).toBe(4700);
 });

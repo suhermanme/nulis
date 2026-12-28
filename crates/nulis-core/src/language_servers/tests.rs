@@ -318,14 +318,41 @@ fn a_crashing_server_is_set_aside_and_untitled_documents_never_reach_one() {
 }
 
 #[test]
+fn edits_at_one_place_keep_their_order_and_overlapping_ones_change_nothing() {
+    let edit = |start: u32, end: u32, text: &str| {
+        json!({ "range": { "start": { "line": 0, "character": start },
+            "end": { "line": 0, "character": end } }, "newText": text })
+    };
+    let apply =
+        |edits: &[serde_json::Value]| apply_edits("abcdef", &json!(edits), PositionEncoding::Utf8);
+    assert_eq!(
+        apply(&[edit(2, 2, "1"), edit(2, 2, "2"), edit(2, 2, "3")]).as_deref(),
+        Some("ab123cdef")
+    );
+    // Whichever comes first, an insert goes before a replacement at its place.
+    for edits in [
+        [edit(2, 2, "+"), edit(2, 4, "XY")],
+        [edit(2, 4, "XY"), edit(2, 2, "+")],
+    ] {
+        assert_eq!(apply(&edits).as_deref(), Some("ab+XYef"));
+    }
+    assert_eq!(
+        apply(&[edit(4, 4, "!"), edit(2, 4, "")]).as_deref(),
+        Some("ab!ef"),
+        "touching edits do not overlap"
+    );
+    assert_eq!(apply(&[edit(1, 4, "x"), edit(3, 5, "y")]), None);
+}
+
+#[test]
 fn edits_apply_from_the_end_and_choices_become_placeholders() {
     let edits = json!([
         { "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 1 } }, "newText": "X" },
         { "range": { "start": { "line": 1, "character": 0 }, "end": { "line": 1, "character": 2 } }, "newText": "yy" }
     ]);
     assert_eq!(
-        apply_edits("ab\ncd\n", &edits, PositionEncoding::Utf8),
-        "Xb\nyy\n"
+        apply_edits("ab\ncd\n", &edits, PositionEncoding::Utf8).as_deref(),
+        Some("Xb\nyy\n")
     );
     assert_eq!(first_choices("x(${1|a,b|}) $0"), "x(${1:a}) $0");
     assert_eq!(first_choices("${2:keep} ${x}"), "${2:keep} ${x}");

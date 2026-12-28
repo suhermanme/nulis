@@ -14,6 +14,7 @@ import {
   useState,
 } from "react";
 import { CompletionPopup, completionOptionId } from "./CompletionPopup";
+import { registerEditQueue } from "./editQueues";
 import { useSuggestions } from "./useSuggestions";
 import { type MarkdownMode, useMarkdownPreview } from "./useMarkdownPreview";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
@@ -822,6 +823,7 @@ export function EditorViewport({
     editChainRef.current = result.catch(() => undefined);
     return result;
   }, []);
+  useEffect(() => registerEditQueue(document.documentId, enqueue), [document.documentId, enqueue]);
   // Where recent edits changed the text, to place a click made on text drawn before them.
   const editShiftsRef = useRef<Array<{ documentId: string; revision: bigint; at: bigint; least: bigint; delta: bigint }>>([]);
   /** Where a position in the text of `shown` is now, after the edits since. */

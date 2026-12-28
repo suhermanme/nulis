@@ -666,6 +666,8 @@ pub enum DocumentError {
     LengthOverflow,
     #[error("the document is read-only")]
     ReadOnly,
+    #[error("the document is being saved")]
+    Saving,
     #[error("range of {0} bytes cannot be allocated on this platform")]
     AllocationTooLarge(u64),
     #[error("unsupported piece-table snapshot version {0}")]

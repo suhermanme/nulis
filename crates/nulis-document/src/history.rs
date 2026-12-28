@@ -45,6 +45,8 @@ pub struct Document {
     clean_state: Option<u64>,
     /// While set, every content change, undo and redo included, is refused.
     read_only: bool,
+    /// While set, content changes are refused because a save is writing them.
+    saving: bool,
 }
 
 impl Document {
@@ -60,6 +62,7 @@ impl Document {
             next_state: 1,
             clean_state: Some(0),
             read_only: false,
+            saving: false,
         }
     }
 
@@ -72,8 +75,19 @@ impl Document {
     pub fn set_read_only(&mut self, read_only: bool) {
         self.read_only = read_only;
     }
+    /// Whether a save is writing this content.
+    #[must_use]
+    pub fn is_saving(&self) -> bool {
+        self.saving
+    }
+    /// Holds the content still while a save writes it.
+    pub fn set_saving(&mut self, saving: bool) {
+        self.saving = saving;
+    }
     fn require_writable(&self) -> Result<(), DocumentError> {
-        if self.read_only {
+        if self.saving {
+            Err(DocumentError::Saving)
+        } else if self.read_only {
             Err(DocumentError::ReadOnly)
         } else {
             Ok(())

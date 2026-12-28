@@ -724,8 +724,13 @@ impl Matcher {
         }
     }
 
+    /// Bytes read on each side for anchors and word boundaries: enough for
+    /// the longest UTF-8 character, since part of one is not a letter.
     fn boundary_context(&self) -> usize {
-        usize::from(matches!(self, Self::Regex { .. }))
+        match self {
+            Self::Literal { .. } => 0,
+            Self::Regex { .. } => 4,
+        }
     }
 
     /// How much a chunk scans, and how much is read with it. A long overlap
@@ -1333,6 +1338,38 @@ mod tests {
         SearchOptions, MAX_PAGE_MATCHES, MAX_REGEX_MATCH_BYTES, SEARCH_CHUNK_BYTES,
     };
     use nulis_large_file::MemorySource;
+
+    #[test]
+    fn whole_words_are_told_apart_across_a_chunk_boundary() {
+        // Letters of two, three and four bytes on either side of the boundary.
+        for letter in ["é", "あ", "𝒳"] {
+            for shift in 0..12 {
+                let start = SEARCH_CHUNK_BYTES - 6 + shift;
+                for (text, expected) in [
+                    (format!("{letter}cole"), 0),
+                    (format!("cole{letter}"), 0),
+                    ("cole".to_owned(), 1),
+                ] {
+                    let mut bytes = vec![b' '; start];
+                    bytes.extend_from_slice(text.as_bytes());
+                    bytes.extend_from_slice(&[b' '; 100]);
+                    let page = search(
+                        &MemorySource::new(bytes),
+                        b"cole",
+                        SearchOptions {
+                            whole_word: true,
+                            ..SearchOptions::default()
+                        },
+                        0,
+                        10,
+                        &CancellationToken::default(),
+                    )
+                    .expect("search");
+                    assert_eq!(page.matches.len(), expected, "{text} at {start}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn whole_word_search_skips_parts_of_longer_words() {

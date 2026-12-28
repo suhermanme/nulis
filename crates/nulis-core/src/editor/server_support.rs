@@ -21,6 +21,9 @@ pub struct ServerDocument {
     pub encoding: TextEncoding,
     /// The primary caret, as a byte offset into the document.
     pub caret: u64,
+    /// After each invalid UTF-8 run: its end in `text` and in the document.
+    /// U+FFFD takes three bytes of text, whatever the run took.
+    replaced: Vec<(usize, u64)>,
 }
 
 impl ServerDocument {
@@ -29,7 +32,13 @@ impl ServerDocument {
     pub fn document_offset(&self, text_offset: usize) -> u64 {
         let text_offset = text_offset.min(self.text.len());
         match self.encoding {
-            TextEncoding::Utf8 => text_offset as u64,
+            TextEncoding::Utf8 => {
+                let after = self
+                    .replaced
+                    .partition_point(|&(text, _)| text <= text_offset);
+                let (text, document) = after.checked_sub(1).map_or((0, 0), |at| self.replaced[at]);
+                document + (text_offset - text) as u64
+            }
             // Every Windows-1252 character is one stored byte.
             TextEncoding::Windows1252 => self.text[..text_offset].chars().count() as u64,
         }
@@ -39,9 +48,21 @@ impl ServerDocument {
     #[must_use]
     pub fn text_offset(&self, document_offset: u64) -> usize {
         match self.encoding {
-            TextEncoding::Utf8 => usize::try_from(document_offset)
-                .unwrap_or(usize::MAX)
-                .min(self.text.len()),
+            TextEncoding::Utf8 => {
+                let after = self
+                    .replaced
+                    .partition_point(|&(_, document)| document <= document_offset);
+                let (text, document) = after.checked_sub(1).map_or((0, 0), |at| self.replaced[at]);
+                let offset = usize::try_from(document_offset - document)
+                    .unwrap_or(usize::MAX)
+                    .saturating_add(text)
+                    .min(self.text.len());
+                // A place inside an invalid run is the start of its U+FFFD.
+                (0..=offset)
+                    .rev()
+                    .find(|&at| self.text.is_char_boundary(at))
+                    .unwrap_or(0)
+            }
             TextEncoding::Windows1252 => self
                 .text
                 .char_indices()
@@ -76,11 +97,19 @@ impl DocumentManager {
             return Ok(None);
         }
         let bytes = table.read_vec(0, table.len())?;
+        let (text, widths) = decode_text(session.encoding, &bytes);
+        let replaced = match session.encoding {
+            TextEncoding::Utf8 if std::str::from_utf8(&bytes).is_err() => {
+                replaced_runs(&text, &widths)
+            }
+            _ => Vec::new(),
+        };
         Ok(Some(ServerDocument {
             path,
             language: session.language_id.as_str().to_owned(),
             revision: table.revision(),
-            text: decode_text(session.encoding, &bytes).0,
+            text,
+            replaced,
             encoding: session.encoding,
             caret: session
                 .selections
@@ -93,8 +122,9 @@ impl DocumentManager {
     /// as one undo step; the same text changes nothing.
     ///
     /// # Errors
-    /// Returns an error for a stale revision, a read-only document, or a
-    /// storage failure.
+    /// Returns an error for a stale revision, a read-only document, a
+    /// document with bytes that are not valid UTF-8 (`text` cannot hold them,
+    /// so they would be lost), or a storage failure.
     pub fn replace_document_text(
         &self,
         document_id: &DocumentId,
@@ -110,7 +140,11 @@ impl DocumentManager {
             .ok_or_else(|| EditorError::UnknownDocument(document_id.clone()))?;
         validate_revision(session, expected_revision)?;
         let table = session.document.table();
-        let current = decode_text(session.encoding, &table.read_vec(0, table.len())?).0;
+        let bytes = table.read_vec(0, table.len())?;
+        if session.encoding == TextEncoding::Utf8 && std::str::from_utf8(&bytes).is_err() {
+            return Err(EditorError::InvalidUtf8);
+        }
+        let current = decode_text(session.encoding, &bytes).0;
         if current != text {
             replace_whole_text(session, text)?;
         }
@@ -164,5 +198,58 @@ impl DocumentManager {
             .lock()
             .map(|sessions| sessions.keys().cloned().collect())
             .unwrap_or_default()
+    }
+}
+
+/// Where each U+FFFD that stands for invalid bytes ends, in the text and in
+/// the document.
+fn replaced_runs(text: &str, widths: &[u8]) -> Vec<(usize, u64)> {
+    let (mut at, mut document) = (0, 0);
+    let mut runs = Vec::new();
+    for (character, width) in text.chars().zip(widths) {
+        at += character.len_utf8();
+        document += u64::from(*width);
+        // A run of exactly three bytes moves nothing, but costs nothing either.
+        if character == char::REPLACEMENT_CHARACTER {
+            runs.push((at, document));
+        }
+    }
+    runs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{DocumentManager, EditorError};
+    use std::fs;
+
+    #[test]
+    fn invalid_bytes_keep_offsets_right_and_are_never_replaced() {
+        let root = tempfile::tempdir().expect("root");
+        let path = root.path().join("a.txt");
+        let bytes = b"a\xffb\xc3\xa9\xf0\x9fc";
+        fs::write(&path, bytes).expect("file");
+        let manager = DocumentManager::new(root.path().join("sessions"));
+        let opened = manager.open_file(&path).expect("open");
+        let document = manager
+            .server_document(&opened.document_id)
+            .expect("read")
+            .expect("document");
+        assert_eq!(document.text, "a\u{fffd}b\u{e9}\u{fffd}c");
+        for (character, stored) in [("a", 0), ("b", 2), ("\u{e9}", 3), ("c", 7)] {
+            let at = document.text.find(character).expect("character");
+            assert_eq!(document.document_offset(at), stored, "{character}");
+            assert_eq!(document.text_offset(stored), at, "{character}");
+        }
+        assert_eq!(document.document_offset(document.text.len()), 8);
+        assert!(document.text.is_char_boundary(document.text_offset(6)));
+
+        let error = manager
+            .replace_document_text(&opened.document_id, opened.revision, "formatted")
+            .expect_err("refused");
+        assert!(matches!(error, EditorError::InvalidUtf8));
+        manager
+            .save(&opened.document_id, opened.revision)
+            .expect("save");
+        assert_eq!(fs::read(&path).expect("file"), bytes);
     }
 }

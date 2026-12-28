@@ -32,7 +32,17 @@ impl DocumentManager {
             .get_mut(document_id)
             .ok_or_else(|| EditorError::UnknownDocument(document_id.clone()))?;
         if session.document.is_clean() {
-            return Ok(());
+            // Undo led back to what is saved: an earlier checkpoint is out of
+            // date. An untitled document has no file, so it keeps one.
+            if session.original_path.is_none() {
+                if let Some(id) = session.recovery_id.take() {
+                    remove_if_present(&recovery_manifest_path(&self.session_root, &id))?;
+                }
+                return Ok(());
+            }
+            if session.recovery_id.is_none() {
+                return Ok(());
+            }
         }
         let additions = session
             .additions_path

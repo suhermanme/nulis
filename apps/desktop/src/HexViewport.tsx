@@ -5,6 +5,7 @@ import {
   type UIEvent,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -18,6 +19,7 @@ import type {
   HexViewportSnapshot,
   Selection,
 } from "./contracts";
+import { registerEditQueue } from "./editQueues";
 import { executeCommand, getHexViewport } from "./ipc";
 
 const BYTES_PER_ROW = 16;
@@ -68,16 +70,40 @@ export function HexViewport({
   revealOffset,
   modeSwitch,
 }: HexViewportProps) {
-  const [snapshot, setSnapshot] = useState<HexViewportSnapshot | null>(null);
-  const [pageStart, setPageStart] = useState("0");
+  // Edits and caret moves run one after another (see `enqueue`), faster than
+  // React draws, so each reads the newest state from these refs.
+  const [snapshot, setDrawnSnapshot] = useState<HexViewportSnapshot | null>(null);
+  const snapshotRef = useRef<HexViewportSnapshot | null>(null);
+  const setSnapshot = useCallback((next: HexViewportSnapshot | null) => {
+    snapshotRef.current = next;
+    setDrawnSnapshot(next);
+  }, []);
+  const pageStartRef = useRef("0");
   const [pageHistory, setPageHistory] = useState<string[]>([]);
-  const [caret, setCaret] = useState<HexCaret>({ byteOffset: "0", highNibble: true });
+  const [caret, setDrawnCaret] = useState<HexCaret>({ byteOffset: "0", highNibble: true });
+  const caretRef = useRef(caret);
+  // Counts caret changes made here, each of which brings the caret into view.
+  const [caretMoves, setCaretMoves] = useState(0);
+  const setCaret = useCallback((next: HexCaret, reveal = true) => {
+    caretRef.current = next;
+    setDrawnCaret(next);
+    if (reveal) setCaretMoves((moves) => moves + 1);
+  }, []);
   const [activeColumn, setActiveColumn] = useState<"hex" | "ascii">("hex");
   const [overwrite, setOverwrite] = useState(true);
   const [gotoValue, setGotoValue] = useState("0x0");
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(500);
   const surfaceRef = useRef<HTMLDivElement>(null);
+
+  const chainRef = useRef<Promise<unknown>>(Promise.resolve());
+  /** Runs after everything asked for before it; never wait for it inside `run`. */
+  const enqueue = useCallback(<T,>(run: () => Promise<T>): Promise<T> => {
+    const result = chainRef.current.then(run, run);
+    chainRef.current = result.catch(() => undefined);
+    return result;
+  }, []);
+  useEffect(() => registerEditQueue(document.documentId, enqueue), [document.documentId, enqueue]);
 
   const load = useCallback(async (startByte: string, resetCaret = false) => {
     const next = await getHexViewport({
@@ -86,17 +112,21 @@ export function HexViewport({
       maxBytes: PAGE_BYTES,
       bytesPerRow: BYTES_PER_ROW,
     });
+    const first = snapshotRef.current?.documentId !== next.documentId;
     const actualStart = next.rows[0]?.startByte ?? startByte;
     setSnapshot(next);
-    setPageStart(actualStart);
-    setScrollTop(0);
-    if (surfaceRef.current) surfaceRef.current.scrollTop = 0;
+    // The same page read again stays where the reader scrolled it.
+    if (first || actualStart !== pageStartRef.current) {
+      setScrollTop(0);
+      if (surfaceRef.current) surfaceRef.current.scrollTop = 0;
+    }
+    pageStartRef.current = actualStart;
     if (resetCaret) {
       const activeByte = next.selections[0]?.activeByte ?? actualStart;
-      setCaret({ byteOffset: activeByte, highNibble: true });
+      setCaret({ byteOffset: activeByte, highNibble: true }, !first);
     }
     return next;
-  }, [document.documentId]);
+  }, [document.documentId, setCaret, setSnapshot]);
 
   // The byte to open at, read once: later reveals of the same document remount the view.
   const firstOffset = useRef(revealOffset);
@@ -105,17 +135,34 @@ export function HexViewport({
     const start = firstOffset.current;
     // The page holding the byte, from the start of its row.
     const page = start && /^\d+$/.test(start) ? (BigInt(start) / BigInt(BYTES_PER_ROW) * BigInt(BYTES_PER_ROW)).toString() : "0";
-    void load(page, true).catch((error: unknown) => {
+    void enqueue(() => load(page, true)).catch((error: unknown) => {
       onStatus(messageFor(error, "Could not load hexadecimal viewport"));
     });
-  }, [document.documentId, load, onStatus]);
+  }, [document.documentId, enqueue, load, onStatus]);
 
   useEffect(() => {
     if (!snapshot || snapshot.revision === document.revision) return;
-    void load(pageStart).catch((error: unknown) => {
+    void enqueue(async () => {
+      // An edit made here has usually read the new bytes by now.
+      if (snapshotRef.current?.revision !== document.revision) await load(pageStartRef.current);
+    }).catch((error: unknown) => {
       onStatus(messageFor(error, "Could not refresh hexadecimal viewport"));
     });
-  }, [document.revision, load, onStatus, pageStart, snapshot]);
+  }, [document.revision, enqueue, load, onStatus, snapshot]);
+
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current;
+    const page = snapshotRef.current?.rows[0]?.startByte;
+    if (caretMoves === 0 || !surface || surface.clientHeight === 0 || page === undefined) return;
+    const row = Number((BigInt(caretRef.current.byteOffset) - BigInt(page)) / BigInt(BYTES_PER_ROW));
+    if (row < 0) return;
+    const top = row * ROW_HEIGHT;
+    if (top < surface.scrollTop) surface.scrollTop = top;
+    else if (top + ROW_HEIGHT > surface.scrollTop + surface.clientHeight) {
+      surface.scrollTop = top + ROW_HEIGHT - surface.clientHeight;
+    }
+    setScrollTop(surface.scrollTop);
+  }, [caretMoves]);
 
   useEffect(() => {
     const element = surfaceRef.current;
@@ -143,10 +190,12 @@ export function HexViewport({
       context: { windowId: "main", documentId: document.documentId },
       arguments: { selections: [next] },
     });
-    setSnapshot((current) => current ? { ...current, selections: [next] } : current);
-  }, [document.documentId]);
+    const current = snapshotRef.current;
+    setSnapshot(current ? { ...current, selections: [next] } : current);
+  }, [document.documentId, setSnapshot]);
 
-  const chooseByte = async (offset: bigint, highNibble: boolean, extend: boolean) => {
+  const chooseByte = (offset: bigint, highNibble: boolean, extend: boolean) => enqueue(async () => {
+    const primarySelection = snapshotRef.current?.selections[0];
     const anchor = extend && primarySelection
       ? BigInt(primarySelection.anchorByte)
       : offset;
@@ -159,10 +208,10 @@ export function HexViewport({
     } catch (error: unknown) {
       onStatus(messageFor(error, "Could not update byte selection"));
     }
-  };
+  });
 
   const refreshAfterEdit = async (result: HexEditResult) => {
-    setCaret(result.caret);
+    const snapshot = snapshotRef.current;
     onDocumentChange(result.document);
     const target = BigInt(result.caret.byteOffset);
     const first = snapshot?.rows[0] ? BigInt(snapshot.rows[0].startByte) : 0n;
@@ -172,11 +221,13 @@ export function HexViewport({
       : first;
     const documentLength = BigInt(result.document.byteLen);
     const outsidePage = target < first || (target >= end && target < documentLength);
-    await load(outsidePage ? result.caret.byteOffset : pageStart);
+    await load(outsidePage ? result.caret.byteOffset : pageStartRef.current);
+    setCaret(result.caret);
     onStatus(`Edited byte ${result.caret.byteOffset}`);
   };
 
-  const typeNibble = async (key: string) => {
+  const typeNibble = (key: string) => enqueue(async () => {
+    const snapshot = snapshotRef.current;
     if (!snapshot) return;
     try {
       const result = await executeCommand<HexEditResult>({
@@ -184,7 +235,7 @@ export function HexViewport({
         context: { windowId: "main", documentId: document.documentId },
         arguments: {
           expectedRevision: snapshot.revision,
-          highNibble: caret.highNibble,
+          highNibble: caretRef.current.highNibble,
           nibble: Number.parseInt(key, 16),
           overwrite,
         },
@@ -193,9 +244,10 @@ export function HexViewport({
     } catch (error: unknown) {
       onStatus(messageFor(error, "Hexadecimal edit failed"));
     }
-  };
+  });
 
-  const replaceBytes = async (hex: string) => {
+  const replaceBytes = (hex: string) => enqueue(async () => {
+    const snapshot = snapshotRef.current;
     if (!snapshot) return;
     try {
       const result = await executeCommand<HexEditResult>({
@@ -207,9 +259,10 @@ export function HexViewport({
     } catch (error: unknown) {
       onStatus(messageFor(error, "Byte replacement failed"));
     }
-  };
+  });
 
-  const deleteBackward = async () => {
+  const deleteBackward = () => enqueue(async () => {
+    const snapshot = snapshotRef.current;
     if (!snapshot) return;
     try {
       const result = await executeCommand<HexEditResult>({
@@ -221,14 +274,15 @@ export function HexViewport({
     } catch (error: unknown) {
       onStatus(messageFor(error, "Byte deletion failed"));
     }
-  };
+  });
 
-  const deleteForward = async () => {
+  const deleteForward = () => enqueue(async () => {
+    const snapshot = snapshotRef.current;
     if (!snapshot) return;
     try {
-      let activeSelection = primarySelection;
+      let activeSelection = snapshot.selections[0];
       if (!activeSelection || activeSelection.anchorByte === activeSelection.activeByte) {
-        const offset = BigInt(caret.byteOffset);
+        const offset = BigInt(caretRef.current.byteOffset);
         const documentLength = BigInt(snapshot.documentByteLen);
         if (offset >= documentLength) return;
         activeSelection = { anchorByte: offset.toString(), activeByte: (offset + 1n).toString() };
@@ -240,15 +294,18 @@ export function HexViewport({
         arguments: { expectedRevision: snapshot.revision },
       });
       const nextOffset = normalizedSelection(activeSelection).start.toString();
-      setCaret({ byteOffset: nextOffset, highNibble: true });
       onDocumentChange(updated);
-      await load(pageStart);
+      await load(pageStartRef.current);
+      setCaret({ byteOffset: nextOffset, highNibble: true });
     } catch (error: unknown) {
       onStatus(messageFor(error, "Byte deletion failed"));
     }
-  };
+  });
 
-  const moveCaret = async (key: string, extend: boolean) => {
+  const moveCaret = (key: string, extend: boolean) => enqueue(async () => {
+    const snapshot = snapshotRef.current;
+    const caret = caretRef.current;
+    const primarySelection = snapshot?.selections[0];
     if (!snapshot) return;
     const length = BigInt(snapshot.documentByteLen);
     let offset = BigInt(caret.byteOffset);
@@ -294,13 +351,14 @@ export function HexViewport({
         ? BigInt(lastRow.startByte) + BigInt(lastRow.bytes.length)
         : first;
       if (offset < first || (offset >= end && offset < length)) {
-        setPageHistory((current) => [...current.slice(-255), pageStart]);
+        const from = pageStartRef.current;
+        setPageHistory((current) => [...current.slice(-255), from]);
         await load(offset.toString());
       }
     }
-  };
+  });
 
-  const undoOrRedo = async (redo: boolean) => {
+  const undoOrRedo = (redo: boolean) => enqueue(async () => {
     try {
       const updated = await executeCommand<DocumentSummary>({
         id: redo ? "editor.redo" : "editor.undo",
@@ -308,12 +366,12 @@ export function HexViewport({
         arguments: {},
       });
       onDocumentChange(updated);
-      await load(pageStart, true);
+      await load(pageStartRef.current, true);
       onStatus(redo ? "Redid byte edit" : "Undid byte edit");
     } catch (error: unknown) {
       onStatus(messageFor(error, redo ? "Redo failed" : "Undo failed"));
     }
-  };
+  });
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const command = event.metaKey || event.ctrlKey;
@@ -355,8 +413,8 @@ export function HexViewport({
     }
   };
 
-  const copySelection = async (cut: boolean) => {
-    if (!snapshot) return;
+  const copySelection = (cut: boolean) => enqueue(async () => {
+    if (!snapshotRef.current) return;
     try {
       const payload = await executeCommand<HexClipboardPayload>({
         id: "hex.selection",
@@ -371,13 +429,13 @@ export function HexViewport({
           arguments: { expectedRevision: payload.revision },
         });
         onDocumentChange(updated);
-        await load(pageStart, true);
+        await load(pageStartRef.current, true);
       }
       onStatus(payload.hex ? `Copied ${payload.hex.split(" ").length} bytes` : "No bytes selected");
     } catch (error: unknown) {
       onStatus(messageFor(error, cut ? "Byte cut failed" : "Byte copy failed"));
     }
-  };
+  });
 
   const handlePaste = (event: ClipboardEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -386,7 +444,8 @@ export function HexViewport({
     void replaceBytes(hex);
   };
 
-  const gotoOffset = async () => {
+  const gotoOffset = () => enqueue(async () => {
+    const snapshot = snapshotRef.current;
     if (!snapshot) return;
     try {
       const trimmed = gotoValue.trim();
@@ -396,14 +455,15 @@ export function HexViewport({
       if (offset < 0n || offset > BigInt(snapshot.documentByteLen)) {
         throw new Error(`Offset must be between 0 and ${snapshot.documentByteLen}`);
       }
-      setPageHistory((current) => [...current.slice(-255), pageStart]);
+      const from = pageStartRef.current;
+      setPageHistory((current) => [...current.slice(-255), from]);
       await load(offset.toString());
       setCaret({ byteOffset: offset.toString(), highNibble: true });
       await setCoreSelection({ anchorByte: offset.toString(), activeByte: offset.toString() });
     } catch (error: unknown) {
       onStatus(messageFor(error, "Invalid byte offset"));
     }
-  };
+  });
 
   if (!snapshot) return <div className="editor-loading">Loading hexadecimal viewport…</div>;
 
@@ -521,16 +581,18 @@ export function HexViewport({
             const previous = pageHistory.at(-1);
             if (!previous) return;
             setPageHistory((current) => current.slice(0, -1));
-            void load(previous);
+            void enqueue(() => load(previous));
           }}
         >Previous bytes</button>
         <button
           type="button"
           disabled={!snapshot.next}
           onClick={() => {
-            if (!snapshot.next) return;
-            setPageHistory((current) => [...current.slice(-255), pageStart]);
-            void load(snapshot.next.byteOffset);
+            const next = snapshot.next?.byteOffset;
+            if (!next) return;
+            const from = pageStartRef.current;
+            setPageHistory((current) => [...current.slice(-255), from]);
+            void enqueue(() => load(next));
           }}
         >Next bytes</button>
       </div> : null}

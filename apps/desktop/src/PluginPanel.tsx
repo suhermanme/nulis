@@ -167,6 +167,19 @@ export function PluginPanel({ onClose, onCommandsChange, onStatus }: PluginPanel
     </div>
     <div className="plugin-list" aria-label="Installed plugins">
       {plugins.map((plugin) => {
+        if (plugin.problem) {
+          return <article key={`unusable ${plugin.id}`}>
+            <div className="plugin-heading">
+              <div><strong>{plugin.name}</strong></div>
+              <span className="disabled">Can't be used</span>
+            </div>
+            <p>{plugin.problem}</p>
+            <div className="plugin-actions">
+              <button type="button" disabled={busy} aria-label={`Uninstall ${plugin.name}`}
+                onClick={() => void uninstall(plugin)}>Uninstall</button>
+            </div>
+          </article>;
+        }
         const capabilities = capabilitiesOf(plugin);
         return <article key={plugin.id}>
           <div className="plugin-heading">

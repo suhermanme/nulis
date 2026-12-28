@@ -213,6 +213,8 @@ export interface PluginSummary {
   disabledCapabilities: PluginCapability[];
   commands: PluginCommandContribution[];
   languages: PluginLanguageSummary[];
+  /** Why an installed package cannot be used; it can only be uninstalled. */
+  problem?: string;
 }
 
 /** One language's claim on a file pattern, from `language.conflicts`. */
