@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { DocumentSummary, LayoutNode, PaneNode } from "./contracts";
 import { Icon, IconButton } from "./icons";
+import { PaneBoundary } from "./PaneBoundary";
 import {
   type DropZone, type WorkTab, clampRatio, isWorkspace, listPanes, paneDocument, sanitizeName, tabDocuments,
 } from "./layout";
@@ -243,7 +244,8 @@ export function WorkTabs({
         <IconButton icon="popOut" label={`Move ${document?.name ?? "pane"} to its own tab`} onClick={() => onPopOutPane(pane.id)} />
         <IconButton icon="close" label={`Close pane ${document?.name ?? ordinal}`} onClick={() => onClosePane(pane.id)} />
       </header> : null}
-      <div className="editor-pane">{document ? renderView(document, pane, active, ordinal, panes.length) : null}</div>
+      <div className="editor-pane">{document
+        ? <PaneBoundary>{renderView(document, pane, active, ordinal, panes.length)}</PaneBoundary> : null}</div>
       {drop ? <div className={`drop-overlay ${drop}`} data-drop-zone={drop} aria-hidden="true" /> : null}
     </section>;
   };

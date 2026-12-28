@@ -2116,7 +2116,8 @@ export function EditorViewport({
   // whole document is always visible and a click lands proportionally.
   const fitMap = mapTotalLines !== null && mapTotalLines * MAP_ROW_HEIGHT > mapHeight;
   const mapPoint = (line: string, byteOffset: string) => mapTotalLines === null
-    ? Number(BigInt(byteOffset) * BigInt(mapHeight) / (BigInt(snapshot.documentByteLen) || 1n))
+    // The measured height can be fractional, which BigInt refuses; a pixel position needs no such precision.
+    ? Number(byteOffset) / (Number(snapshot.documentByteLen) || 1) * mapHeight
     : fitMap
       ? Math.max(0, Number(line) - 1) / mapTotalLines * mapHeight
       : Math.max(0, Number(line) - 1) * MAP_ROW_HEIGHT;

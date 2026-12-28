@@ -455,6 +455,9 @@ kbd { padding: 2px 6px; border: 1px solid #373e48; border-radius: 4px; color: #b
 .markdown-preview th { background: var(--raised); }
 .markdown-preview tr:nth-child(even) { background: color-mix(in srgb, var(--raised) 55%, transparent); }
 .markdown-preview input[type="checkbox"] { accent-color: var(--accent); }
+.pane-error { display: grid; flex: 1; place-content: center; justify-items: center; gap: 10px; min-width: 0; padding: 12px; overflow: auto; color: var(--muted); background: var(--editor-bg); font-size: 12px; }
+.pane-error p { margin: 0; overflow-wrap: anywhere; }
+.pane-error button { padding: 3px 9px; border: 1px solid var(--border); border-radius: 5px; color: var(--ui-text); background: var(--panel); font: inherit; cursor: pointer; }
 .markdown-preview-message { display: grid; flex: 1; place-items: center; padding: 24px; color: var(--muted); background: var(--editor-bg); }
 .editor-surface {
   position: relative; flex: 1; min-height: 0; overflow: auto; outline: none; color: var(--editor-fg); background: var(--editor-bg);
