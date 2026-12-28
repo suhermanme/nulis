@@ -333,6 +333,12 @@ fn print_asks_above_a_thousand_pages_and_refuses_above_five_thousand() {
     );
     let confirmed = run_print(&core, &context, true);
     assert_eq!(confirmed["printedPages"], "1148");
+    core.execute_command(
+        "file.close",
+        context,
+        serde_json::json!({ "discard": true }),
+    )
+    .expect("close");
 
     let context = open_rows(&core, folder.path(), 400_000);
     let refused = run_print(&core, &context, true);

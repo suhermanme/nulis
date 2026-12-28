@@ -105,6 +105,7 @@ fn a_damaged_binary_property_list_gives_the_reason_and_the_byte() {
         .unwrap_or_default()
         .contains("contains itself"));
     assert_eq!(state.problem_byte.as_deref(), Some("8"));
+    manager.close_document(&id, true).expect("close");
     // A file over the row limit says so, with no byte to show.
     let mut w = Writer::default();
     let mut below = w.int(1);

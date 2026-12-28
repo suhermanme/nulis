@@ -268,6 +268,8 @@ pub struct DocumentManager {
     /// Configured language servers and the ones running.
     servers: crate::language_servers::LanguageServers,
     sessions: Mutex<BTreeMap<DocumentId, EditorSession>>,
+    /// Held while a file opens, so opening it twice at once gives one document.
+    opening: Mutex<()>,
     /// Structure trees, built only for Tree and kept for the current revision.
     structure_cache: Mutex<BTreeMap<DocumentId, structure::CachedStructure>>,
 }
@@ -312,6 +314,7 @@ impl DocumentManager {
             language_servers: std::sync::RwLock::new(BTreeMap::new()),
             servers: crate::language_servers::LanguageServers::new(approvals),
             sessions: Mutex::new(BTreeMap::new()),
+            opening: Mutex::new(()),
             structure_cache: Mutex::new(BTreeMap::new()),
         }
     }
@@ -541,12 +544,28 @@ impl DocumentManager {
             .any(|session| !session.document.is_clean()))
     }
 
+    /// Opens a file, or returns the document that already has it open: two
+    /// documents for one file would each overwrite what the other saved.
+    ///
+    /// # Errors
+    /// Returns an error if the source or persistent session storage cannot be opened.
+    pub fn open_file(&self, path: &Path) -> Result<DocumentSummary, EditorError> {
+        let _opening = self
+            .opening
+            .lock()
+            .map_err(|_| EditorError::StateUnavailable)?;
+        match self.document_for_path(path)? {
+            Some(id) => self.summary(&id),
+            None => self.open_new_document(path),
+        }
+    }
+
     /// Opens a regular file without reading its content and assigns a securely
     /// created disk append store under the configured session root.
     ///
     /// # Errors
     /// Returns an error if the source or persistent session storage cannot be opened.
-    pub fn open_file(&self, path: &Path) -> Result<DocumentSummary, EditorError> {
+    fn open_new_document(&self, path: &Path) -> Result<DocumentSummary, EditorError> {
         let opened = self.open_source(path)?;
         let mut document = opened.document;
         let number = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
@@ -2321,6 +2340,8 @@ pub enum EditorError {
     SourceChangedWhileOpening,
     #[error("another program overwrote this large file, so Nulis no longer has the text it opened; reload it, or copy your edits elsewhere first")]
     SourceOverwritten,
+    #[error("the document has bytes that are not valid UTF-8, which this change would lose; nothing was changed")]
+    InvalidUtf8,
     #[error("this document needs a destination before it can be saved")]
     SavePathRequired,
     #[error("invalid save destination: {0}")]

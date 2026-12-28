@@ -8,6 +8,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { copiedThemeId, copiedThemeName, MAX_THEME_NAME, themeNameIsUsable } from "./SettingsWindow";
 import type { ReactNode } from "react";
+import { registerEditQueue } from "./editQueues";
 import { App } from "./App";
 import type { CustomizationDocument, ExecuteCommandRequest, WorkbenchSession } from "./contracts";
 import {
@@ -3064,6 +3065,48 @@ describe("Tree and Raw", () => {
     await waitFor(() => expect(executeCommand).toHaveBeenCalledWith({
       id: "recovery.checkpoint", context: { windowId: "main", documentId: "document-1" }, arguments: {},
     }), { timeout: 2000 });
+  });
+
+  test("Save right after an edit waits for it and names its revision", async () => {
+    responses["file.new"] = [plist("Info.plist")];
+    responses["file.save"] = [plist("Info.plist", "1")];
+    render(<App />);
+    await screen.findByText("Nulis 0.1.0");
+    fireEvent.click(screen.getByRole("button", { name: "New text file" }));
+    const edit = await screen.findByRole("button", { name: "Edit Info.plist in Tree" });
+    // A view whose last edit is still on its way to the core.
+    let pending: Promise<unknown> = Promise.resolve();
+    const leave = registerEditQueue("document-1", (run) => {
+      const result = pending.then(run);
+      pending = result;
+      return result;
+    });
+    pending = new Promise((resolve) => setTimeout(resolve, 60)).then(() => { fireEvent.click(edit); });
+    fireEvent.click(screen.getByRole("button", { name: "Toolbar: Save" }));
+    await waitFor(() => expect(executeCommand).toHaveBeenCalledWith(expect.objectContaining({ id: "file.save" })));
+    leave();
+    expect(vi.mocked(executeCommand).mock.calls.flatMap(([request]) => request.id === "file.save" ? [request.arguments] : []))
+      .toEqual([{ expectedRevision: "1" }]);
+  });
+
+  test("editing without a pause is still checkpointed every few seconds", async () => {
+    responses["file.new"] = [plist("Info.plist")];
+    render(<App />);
+    await screen.findByText("Nulis 0.1.0");
+    fireEvent.click(screen.getByRole("button", { name: "New text file" }));
+    await screen.findByRole("button", { name: "Edit Info.plist in Tree" });
+    const checkpoints = () => vi.mocked(executeCommand).mock.calls.filter(([request]) => request.id === "recovery.checkpoint").length;
+    vi.useFakeTimers();
+    try {
+      for (let step = 0; step < 32; step += 1) {
+        fireEvent.click(screen.getByRole("button", { name: "Edit Info.plist in Tree" }));
+        await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+    // 12.8 seconds of edits 0.4 seconds apart.
+    expect(checkpoints()).toBe(2);
   });
 
   test("a property list opens in Tree and XML in Raw; only an explicit choice is saved", async () => {

@@ -49,6 +49,9 @@ pub fn fingerprint(path: &Path) -> io::Result<Option<FileFingerprint>> {
 /// Writes a same-directory temporary file, validates and syncs it, checks that
 /// the destination has not changed, and atomically replaces it where supported.
 /// A symbolic link is followed: the file it points to is replaced, not the link.
+/// Extended attributes (such as Finder tags) are kept. A file with other hard
+/// links is rewritten in place once the new content is safely on disk beside
+/// it, because replacing it would leave the other names with the old content.
 ///
 /// # Errors
 /// Returns without replacing the destination if writing, validation, syncing,
@@ -81,6 +84,8 @@ where
         .suffix(".tmp")
         .tempfile_in(parent)?;
     if before.is_some() {
+        // Before the permissions: attributes cannot be set on a read-only file.
+        copy_attributes(destination, temporary.as_file());
         temporary
             .as_file()
             .set_permissions(fs::metadata(destination)?.permissions())?;
@@ -101,6 +106,9 @@ where
     }
 
     let persisted = if before.is_some() {
+        if let Some(linked) = open_hard_linked(destination)? {
+            return rewrite_in_place(temporary, linked, destination);
+        }
         replace_destination(temporary, destination)?
     } else {
         temporary
@@ -110,6 +118,97 @@ where
     persisted.sync_all()?;
     sync_directory(parent)?;
     fingerprint(destination)?.ok_or(SaveError::ReplacementMissing)
+}
+
+/// Copies extended attributes. One that cannot be read or set (the system
+/// protects some, and some file systems have none) does not stop a save.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn copy_attributes(source: &Path, destination: &File) {
+    use rustix::fs::{fgetxattr, flistxattr, fsetxattr, XattrFlags};
+    let Ok(source) = File::open(source) else {
+        return;
+    };
+    let mut names = Vec::new();
+    if !read_attribute(&mut names, |buffer| flistxattr(&source, buffer)) {
+        return;
+    }
+    let mut value = Vec::new();
+    for name in names
+        .split(|&byte| byte == 0)
+        .filter(|name| !name.is_empty())
+    {
+        if read_attribute(&mut value, |buffer| fgetxattr(&source, name, buffer)) {
+            let _ = fsetxattr(destination, name, &value, XattrFlags::empty());
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn copy_attributes(_source: &Path, _destination: &File) {}
+
+/// Reads into a buffer that grows until the attribute fits.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn read_attribute(
+    buffer: &mut Vec<u8>,
+    read: impl Fn(&mut [u8]) -> rustix::io::Result<usize>,
+) -> bool {
+    const LARGEST: usize = 64 * 1024 * 1024;
+    let mut size = 4096;
+    while size <= LARGEST {
+        buffer.resize(size, 0);
+        match read(buffer.as_mut_slice()) {
+            // A full buffer may have been cut short.
+            Ok(len) if len < size => {
+                buffer.truncate(len);
+                return true;
+            }
+            Ok(_) | Err(rustix::io::Errno::RANGE) => size *= 4,
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
+/// The file, open for writing, when it has more than one name. One that may
+/// not be written is replaced like any other, as before.
+#[cfg(unix)]
+fn open_hard_linked(path: &Path) -> io::Result<Option<File>> {
+    use std::os::unix::fs::MetadataExt as _;
+    if fs::metadata(path)?.nlink() < 2 {
+        return Ok(None);
+    }
+    match fs::OpenOptions::new().write(true).open(path) {
+        Ok(file) => Ok(Some(file)),
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Rust's standard library does not report hard links on Windows.
+#[cfg(not(unix))]
+#[allow(clippy::unnecessary_wraps)]
+fn open_hard_linked(_path: &Path) -> io::Result<Option<File>> {
+    Ok(None)
+}
+
+/// Copies the finished temporary file over `linked`, keeping its other names.
+/// If that fails half way, the temporary file stays and the error names it.
+fn rewrite_in_place(
+    temporary: NamedTempFile,
+    mut linked: File,
+    destination: &Path,
+) -> Result<FileFingerprint, SaveError> {
+    let mut finished = temporary.reopen()?;
+    let copied = io::copy(&mut finished, &mut linked)
+        .and_then(|len| linked.set_len(len))
+        .and_then(|()| linked.sync_all());
+    match copied {
+        Ok(()) => fingerprint(destination)?.ok_or(SaveError::ReplacementMissing),
+        Err(error) => {
+            let (_, kept) = temporary.keep().map_err(|error| error.error)?;
+            Err(SaveError::Interrupted { error, kept })
+        }
+    }
 }
 
 /// The file a symbolic link leads to, or the path itself when it is not one.
@@ -169,6 +268,8 @@ pub enum SaveError {
     ConcurrentModification,
     #[error("writer reported {expected} bytes but temporary output contains {actual}")]
     LengthMismatch { expected: u64, actual: u64 },
+    #[error("the file was only partly written ({error}); all of its new content is in {}", kept.display())]
+    Interrupted { error: io::Error, kept: PathBuf },
     #[error("destination is missing after replacement")]
     ReplacementMissing,
     #[error(transparent)]
@@ -294,6 +395,76 @@ mod tests {
             fs::remove_file(&real).expect("remove");
         }
         assert_no_temporary_files(&directory.join("real"));
+        fs::remove_dir_all(directory).expect("cleanup");
+    }
+
+    fn save_text(path: &Path, text: &str) {
+        let expected = fingerprint(path).expect("fingerprint");
+        save_atomic(path, expected.as_ref(), |file| {
+            use std::io::Write as _;
+            file.write_all(text.as_bytes())?;
+            Ok(text.len() as u64)
+        })
+        .expect("save");
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn saving_keeps_extended_attributes() {
+        use rustix::fs::{getxattr, setxattr, XattrFlags};
+        use std::os::unix::fs::PermissionsExt as _;
+        let directory = fixture("attributes");
+        let path = directory.join("tagged.txt");
+        fs::write(&path, "old").expect("file");
+        let long = vec![b'x'; 9000];
+        let attributes: [(&str, &[u8]); 3] = [
+            ("user.nulis.tag", b"red"),
+            ("user.nulis.empty", b""),
+            (
+                "user.nulis.long",
+                if cfg!(target_os = "macos") {
+                    &long
+                } else {
+                    b"short"
+                },
+            ),
+        ];
+        for (name, value) in attributes {
+            if setxattr(&path, name, value, XattrFlags::empty()).is_err() {
+                // This file system has no user attributes, so none can be lost.
+                fs::remove_dir_all(directory).expect("cleanup");
+                return;
+            }
+        }
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).expect("read-only");
+        save_text(&path, "new");
+        assert_eq!(fs::read_to_string(&path).expect("saved"), "new");
+        for (name, value) in attributes {
+            let mut buffer = vec![0; 10_000];
+            let len = getxattr(&path, name, buffer.as_mut_slice()).expect(name);
+            assert_eq!(&buffer[..len], value, "{name}");
+        }
+        assert_eq!(
+            fs::metadata(&path).expect("metadata").permissions().mode() & 0o777,
+            0o444
+        );
+        fs::remove_dir_all(directory).expect("cleanup");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_a_hard_linked_file_changes_every_name() {
+        let directory = fixture("hard-link");
+        let path = directory.join("one.txt");
+        let other = directory.join("two.txt");
+        fs::write(&path, "a longer old text").expect("file");
+        fs::hard_link(&path, &other).expect("link");
+        for text in ["short", "longer than it was before this save"] {
+            save_text(&path, text);
+            assert_eq!(fs::read_to_string(&path).expect("saved"), text);
+            assert_eq!(fs::read_to_string(&other).expect("other name"), text);
+        }
+        assert_no_temporary_files(&directory);
         fs::remove_dir_all(directory).expect("cleanup");
     }
 

@@ -440,6 +440,42 @@ mod tests {
     }
 
     #[test]
+    fn opening_an_open_file_returns_its_document() {
+        let root = tempfile::tempdir().expect("root");
+        let path = root.path().join("notes.txt");
+        fs::write(&path, "text").expect("file");
+        let manager = DocumentManager::new(root.path().join("sessions"));
+        let first = manager.open_file(&path).expect("open");
+        let edited = manager
+            .insert_text(&first.document_id, first.revision, "my ", false)
+            .expect("edit");
+        let mut paths = vec![path.clone(), root.path().join("./sessions/../notes.txt")];
+        #[cfg(unix)]
+        {
+            let link = root.path().join("link.txt");
+            std::os::unix::fs::symlink(&path, &link).expect("link");
+            paths.push(link);
+        }
+        for same in &paths {
+            assert_eq!(manager.open_file(same).expect("open again"), edited);
+        }
+        // Opened at the same moment, it is still one document.
+        manager
+            .close_document(&first.document_id, true)
+            .expect("close");
+        let ids = thread::scope(|scope| {
+            let opening: Vec<_> = (0..8)
+                .map(|_| scope.spawn(|| manager.open_file(&path).expect("open").document_id))
+                .collect();
+            opening
+                .into_iter()
+                .map(|open| open.join().expect("thread"))
+                .collect::<std::collections::BTreeSet<_>>()
+        });
+        assert_eq!(ids.len(), 1);
+    }
+
+    #[test]
     fn a_removed_file_is_reported_as_deleted() {
         let root = tempfile::tempdir().expect("root");
         let path = root.path().join("gone.txt");

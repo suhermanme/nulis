@@ -694,7 +694,8 @@ impl LanguageServers {
                 LspError::Timeout(_) => format!("{server} took too long to format"),
                 other => other.to_string(),
             })?;
-        let formatted = apply_edits(&document.text, &edits, client.encoding());
+        let formatted = apply_edits(&document.text, &edits, client.encoding())
+            .ok_or_else(|| format!("{server} sent overlapping edits; nothing was changed"))?;
         documents
             .replace_document_text(id, document.revision, &formatted)
             .map(Some)
@@ -805,47 +806,38 @@ fn first_choices(snippet: &str) -> String {
     out
 }
 
-/// Applies LSP text edits (in any order, non-overlapping) to `text`.
-fn apply_edits(text: &str, edits: &Value, encoding: PositionEncoding) -> String {
-    let mut edits: Vec<(usize, usize, String)> = edits
+/// Applies LSP text edits to `text`. Edits come in any order; several inserts
+/// at one place keep the order they were given in, before a replacement that
+/// starts there. `None` when edits overlap: applying some of them would leave
+/// text the server never meant.
+fn apply_edits(text: &str, edits: &Value, encoding: PositionEncoding) -> Option<String> {
+    let point = |position: &Value| {
+        let part =
+            |name: &str| u32::try_from(position[name].as_u64().unwrap_or(0)).unwrap_or(u32::MAX);
+        offset_of(text, part("line"), part("character"), encoding)
+    };
+    let mut edits: Vec<(usize, usize, &str)> = edits
         .as_array()
-        .map(|items| {
-            items
-                .iter()
-                .map(|edit| {
-                    let point = |position: &Value| {
-                        offset_of(
-                            text,
-                            u32::try_from(position["line"].as_u64().unwrap_or(0))
-                                .unwrap_or(u32::MAX),
-                            u32::try_from(position["character"].as_u64().unwrap_or(0))
-                                .unwrap_or(u32::MAX),
-                            encoding,
-                        )
-                    };
-                    let start = point(&edit["range"]["start"]);
-                    let end = point(&edit["range"]["end"]).max(start);
-                    (
-                        start,
-                        end,
-                        edit["newText"].as_str().unwrap_or_default().to_owned(),
-                    )
-                })
-                .collect()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .map(|edit| {
+            let start = point(&edit["range"]["start"]);
+            let end = point(&edit["range"]["end"]).max(start);
+            (start, end, edit["newText"].as_str().unwrap_or_default())
         })
-        .unwrap_or_default();
-    edits.sort_by_key(|edit| std::cmp::Reverse(edit.0));
-    let mut result = text.to_owned();
-    let mut limit = result.len();
+        .collect();
+    // The sort is stable, so equal ranges stay in the server's order.
+    edits.sort_by_key(|&(start, end, _)| (start, end));
+    let mut result = String::with_capacity(text.len());
+    let mut copied = 0;
     for (start, end, new_text) in edits {
-        // Overlapping edits are dropped rather than corrupting the text.
-        if end > limit {
-            continue;
-        }
-        result.replace_range(start..end, &new_text);
-        limit = start;
+        result.push_str(text.get(copied..start)?);
+        result.push_str(new_text);
+        copied = end;
     }
-    result
+    result.push_str(text.get(copied..)?);
+    Some(result)
 }
 
 #[cfg(test)]

@@ -117,6 +117,7 @@ import {
   stepZoom,
   type ViewOptions,
 } from "./preferences";
+import { afterEdits } from "./editQueues";
 import type { MarkdownMode } from "./useMarkdownPreview";
 import { isDelimitedLanguage } from "./viewportText";
 import { exportWindowTheme } from "./windowTheme";
@@ -126,6 +127,8 @@ const NATIVE_MENU_EVENT = "nulis://menu-command";
 const OPEN_PATHS_EVENT = "nulis://open-paths";
 const CUSTOMIZATION_CHANGED_EVENT = "nulis://customization-changed";
 const APPEARANCE_PREVIEW_EVENT = "nulis://appearance-preview";
+const CHECKPOINT_PAUSE_MS = 750;
+const CHECKPOINT_LIMIT_MS = 5000;
 const NAME_ERROR = `A name needs 1 to ${LAYOUT_LIMITS.nameChars} visible characters`;
 /** Short text shown under a toolbar icon; other commands use their title. */
 const TOOLBAR_CAPTIONS: Record<string, string> = {
@@ -367,11 +370,16 @@ export function App() {
     setActiveTabId(tabs[Math.min(Math.max(index, 0), tabs.length - 1)]?.id ?? null);
   }, [activeTabId, tabs]);
 
+  // Edits are checkpointed at a pause in typing, and at least this often without one.
+  const checkpointDueRef = useRef<number | null>(null);
   useEffect(() => {
     if (!sessionReady) return;
     const recoverable = documents.filter((document) => document.dirty);
-    if (recoverable.length === 0) return;
+    if (recoverable.length === 0) { checkpointDueRef.current = null; return; }
+    const now = Date.now();
+    checkpointDueRef.current ??= now + CHECKPOINT_LIMIT_MS;
     const timeout = window.setTimeout(() => {
+      checkpointDueRef.current = null;
       for (const document of recoverable) {
         void executeCommand({
           id: "recovery.checkpoint",
@@ -379,7 +387,7 @@ export function App() {
           arguments: {},
         }).catch((error: unknown) => setStatus(errorMessage(error, "Could not checkpoint edits")));
       }
-    }, 750);
+    }, Math.max(0, Math.min(CHECKPOINT_PAUSE_MS, checkpointDueRef.current - now)));
     return () => window.clearTimeout(timeout);
   }, [documents, sessionReady]);
 
@@ -496,7 +504,15 @@ export function App() {
     });
   }, [sessionReady]);
 
+  // The newest summaries, before React has drawn them: a save right after
+  // typing must name the revision that typing made.
+  const newestRef = useRef(new Map<string, DocumentSummary>());
+  const newestOf = (document: DocumentSummary): DocumentSummary => {
+    const newest = newestRef.current.get(document.documentId);
+    return newest && BigInt(newest.revision) > BigInt(document.revision) ? newest : document;
+  };
   const upsertDocument = (updated: DocumentSummary) => {
+    newestRef.current.set(updated.documentId, updated);
     setDocuments((current) => current.map((document) => (
       document.documentId === updated.documentId ? updated : document
     )));
@@ -670,12 +686,15 @@ export function App() {
     try {
       if (!saveAs && document.sourcePath) {
         setStatus(`Saving ${document.name}…`);
-        const saved = await executeCommand<DocumentSummary>({
-          id: "file.save",
-          context: { windowId: "main", documentId: document.documentId },
-          arguments: { expectedRevision: document.revision },
+        const saved = await afterEdits(document.documentId, async () => {
+          const saved = await executeCommand<DocumentSummary>({
+            id: "file.save",
+            context: { windowId: "main", documentId: document.documentId },
+            arguments: { expectedRevision: newestOf(document).revision },
+          });
+          upsertDocument(saved);
+          return saved;
         });
-        upsertDocument(saved);
         setStatus(`Saved ${saved.name}`);
         return true;
       }
@@ -685,12 +704,15 @@ export function App() {
       });
       if (!destination) { setStatus("Save cancelled"); return false; }
       setStatus(`Saving ${document.name}…`);
-      const saved = await executeCommand<DocumentSummary>({
-        id: "file.saveAs",
-        context: { windowId: "main", documentId: document.documentId },
-        arguments: { expectedRevision: document.revision, path: destination },
+      const saved = await afterEdits(document.documentId, async () => {
+        const saved = await executeCommand<DocumentSummary>({
+          id: "file.saveAs",
+          context: { windowId: "main", documentId: document.documentId },
+          arguments: { expectedRevision: newestOf(document).revision, path: destination },
+        });
+        upsertDocument(saved);
+        return saved;
       });
-      upsertDocument(saved);
       if (saved.sourcePath) rememberRecent(saved.sourcePath);
       setStatus(`Saved ${saved.name}`);
       return true;
@@ -983,6 +1005,7 @@ export function App() {
       if (remaining.length < 2) setComparing(false);
       return remaining;
     });
+    newestRef.current.delete(documentId);
     // The document session is gone, so every view of it closes in every tab.
     setTabs((current) => dropDocument(current, documentId));
     setLineChangeOverrides((current) => Object.fromEntries(

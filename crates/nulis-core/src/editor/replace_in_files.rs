@@ -90,7 +90,7 @@ fn same_file(left: &Path, right: &Path) -> bool {
 
 impl DocumentManager {
     /// The open document whose source is `path`, if any.
-    fn document_for_path(&self, path: &Path) -> Result<Option<DocumentId>, EditorError> {
+    pub(super) fn document_for_path(&self, path: &Path) -> Result<Option<DocumentId>, EditorError> {
         let sessions = self
             .sessions
             .lock()
@@ -202,7 +202,8 @@ impl DocumentManager {
                 "the file changed on disk after the preview".into(),
             ));
         }
-        let opened = self.open_file(path)?;
+        // Closed again below, so it must not be a document the user has open.
+        let opened = self.open_new_document(path)?;
         let changed = self
             .replace_all(
                 &opened.document_id,
