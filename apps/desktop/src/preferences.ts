@@ -113,13 +113,15 @@ export interface ViewOptions {
   columnMarker: boolean;
   /** Column the marker is drawn after. */
   markerColumn: number;
+  /** Keeps line 1 of a CSV or TSV document in place while the rest scrolls. */
+  freezeFirstLine: boolean;
 }
 
 export const ZOOM_LEVELS = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300] as const;
 
 export const DEFAULT_VIEW_OPTIONS: ViewOptions = {
   wordWrap: false, zoom: 100, showWhitespace: false, showLineEndings: false,
-  lineNumbers: true, columnMarker: false, markerColumn: 80,
+  lineNumbers: true, columnMarker: false, markerColumn: 80, freezeFirstLine: false,
 };
 
 export function normalizeViewOptions(value: unknown): ViewOptions {
@@ -131,7 +133,7 @@ export function normalizeViewOptions(value: unknown): ViewOptions {
   return {
     wordWrap: flag("wordWrap"), zoom, showWhitespace: flag("showWhitespace"), showLineEndings: flag("showLineEndings"),
     lineNumbers: flag("lineNumbers"), columnMarker: flag("columnMarker"),
-    markerColumn: Math.max(1, Math.min(500, column)),
+    markerColumn: Math.max(1, Math.min(500, column)), freezeFirstLine: flag("freezeFirstLine"),
   };
 }
 

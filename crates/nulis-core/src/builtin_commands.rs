@@ -407,6 +407,11 @@ pub(super) const WORKBENCH_ACTIONS: &[(&str, &str, &str)] = &[
     ("view.toggleLineEndings", "Show/Hide Line Endings", "View"),
     ("view.toggleLineNumbers", "Show/Hide Line Numbers", "View"),
     ("view.toggleColumnMarker", "Show/Hide Column Marker", "View"),
+    (
+        "view.toggleFreezeFirstLine",
+        "Freeze/Unfreeze First Line",
+        "View",
+    ),
     ("view.zoomIn", "Zoom In", "View"),
     ("view.zoomOut", "Zoom Out", "View"),
     ("view.zoomReset", "Reset Zoom", "View"),

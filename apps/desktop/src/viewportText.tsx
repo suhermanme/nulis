@@ -11,6 +11,21 @@ const textEncoder = new TextEncoder();
 
 export const MAX_HIGHLIGHTS_PER_LINE = 200;
 
+/** Whether a language is rows of delimited fields, whose first line is usually a header. */
+export const isDelimitedLanguage = (languageId: string | undefined) => languageId === "csv" || languageId === "tsv";
+
+/**
+ * The document's first line, when this window holds it and it can stay in
+ * place. A line cut into pieces is left to scroll: its first piece alone
+ * would cover the view and hide where the rest belongs.
+ */
+export function freezableLine(view: ViewportSnapshot | null): ViewportSnapshot["lines"][number] | null {
+  const first = view?.lines[0];
+  if (!view || !first || first.startByte !== "0" || first.truncated || view.lines[1]?.continuation
+    || (view.lines.length === 1 && view.next)) return null;
+  return first;
+}
+
 export function utf16IndexForByte(text: string, sourceByteWidths: number[], byteOffset: number): number {
   let bytes = 0;
   let utf16 = 0;

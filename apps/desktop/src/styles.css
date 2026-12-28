@@ -471,13 +471,31 @@ kbd { padding: 2px 6px; border: 1px solid #373e48; border-radius: 4px; color: #b
   border: 0; outline: 0; opacity: .01; color: transparent; background: transparent; resize: none;
 }
 .virtual-lines { position: relative; min-width: max-content; }
+.editor-lines { min-width: max-content; }
+/* The frozen first line is as wide as the text, so nothing shows beside it
+   when scrolled sideways, and opaque, so lines pass beneath it. The accent
+   tint, rule and line number say that it is frozen, also before scrolling. */
+.frozen-line {
+  --frozen-bg: color-mix(in srgb, var(--editor-bg) 87%, var(--accent));
+  position: sticky; z-index: 2; top: 0; background: var(--frozen-bg); box-shadow: 0 4px 6px #0003;
+}
+.frozen-line::after {
+  content: ""; position: absolute; z-index: 2; right: 0; bottom: -2px; left: 0; height: 2px;
+  background: var(--accent); pointer-events: none;
+}
 .editor-line { display: flex; min-width: 100%; white-space: pre; }
 .editor-line.current { background-color: var(--editor-current-line); }
+/* Above the text, which slides under the gutter when scrolled sideways. */
 .line-number {
-  position: sticky; left: 0; flex: 0 0 var(--gutter-width); padding-right: 14px; color: var(--editor-line-number);
+  position: sticky; z-index: 1; left: 0; flex: 0 0 var(--gutter-width); padding-right: 14px; color: var(--editor-line-number);
   background: var(--editor-gutter); text-align: right; user-select: none;
 }
 .editor-line.current .line-number { color: var(--editor-fg); background: var(--editor-current-line); }
+.frozen-line .editor-line.current { background-color: transparent; }
+.frozen-line .line-number, .frozen-line .editor-line.current .line-number {
+  color: var(--accent-fg); background: var(--accent); font-weight: 700;
+}
+.frozen-line .line-number.bookmarked::before { background: var(--accent-fg); }
 /* A bookmark ribbon in its own lane at the gutter's left edge, clear of the
    fold arrow and problem dot that sit beside the line number. */
 .line-number.bookmarked::before {
@@ -540,7 +558,7 @@ kbd { padding: 2px 6px; border: 1px solid #373e48; border-radius: 4px; color: #b
   background-image: linear-gradient(to right, transparent var(--marker-x), var(--editor-column-marker) var(--marker-x),
     var(--editor-column-marker) calc(var(--marker-x) + 1px), transparent calc(var(--marker-x) + 1px));
 }
-.editor-surface.word-wrap .virtual-lines { min-width: 0; }
+.editor-surface.word-wrap .editor-lines, .editor-surface.word-wrap .virtual-lines { min-width: 0; }
 .editor-surface.word-wrap .editor-line { min-height: 22px; white-space: pre-wrap; }
 .editor-surface.word-wrap .editor-line code { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* The selection fills each row's full height, so selected rows join with no
@@ -1221,6 +1239,7 @@ kbd,
 @media (forced-colors: active) {
   .caret::after { background: CanvasText; }
   .drop-caret::after { background: Highlight; }
+  .frozen-line::after { background: Highlight; }
   .line-number.bookmarked::before { background: Highlight; }
   .line-change.unsaved { background: Mark; }
   .line-change { width: 4px; }
