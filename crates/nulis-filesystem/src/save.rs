@@ -407,6 +407,7 @@ mod tests {
         fs::remove_dir_all(directory).expect("cleanup");
     }
 
+    #[cfg(unix)]
     fn save_text(path: &Path, text: &str) {
         let expected = fingerprint(path).expect("fingerprint");
         save_atomic(path, expected.as_ref(), |file| {

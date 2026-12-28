@@ -498,13 +498,18 @@ mod tests {
         let edited = manager
             .insert_text(&first.document_id, first.revision, "my ", false)
             .expect("edit");
-        let mut paths = vec![path.clone(), root.path().join("./sessions/../notes.txt")];
         #[cfg(unix)]
-        {
-            let link = root.path().join("link.txt");
-            std::os::unix::fs::symlink(&path, &link).expect("link");
-            paths.push(link);
-        }
+        let link = root.path().join("link.txt");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&path, &link).expect("link");
+        // Making a link on Windows needs a special permission.
+        #[cfg(not(unix))]
+        let link = path.clone();
+        let paths = [
+            path.clone(),
+            root.path().join("./sessions/../notes.txt"),
+            link,
+        ];
         for same in &paths {
             assert_eq!(manager.open_file(same).expect("open again"), edited);
         }
