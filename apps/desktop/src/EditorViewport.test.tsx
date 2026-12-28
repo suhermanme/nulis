@@ -343,6 +343,25 @@ test("document map tracks visible lines and scrolls within a loaded document", a
   expect(getViewportAt).not.toHaveBeenCalled();
 });
 
+test("a long document renders at a fractional pane height before its map arrives", async () => {
+  // Splitting a pane leaves heights such as 87.5px, and a windowed document has no line total until the map is fetched.
+  vi.mocked(getViewport).mockResolvedValueOnce({
+    documentId: "document-1", revision: "0", documentByteLen: "100000", encoding: "utf8",
+    lines: [
+      { line: "1", startByte: "0", endByte: "4", text: "one", sourceByteWidths: [1, 1, 1], continuation: false, truncated: false },
+      { line: "2", startByte: "4", endByte: "8", text: "two", sourceByteWidths: [1, 1, 1], continuation: false, truncated: false },
+    ],
+    next: { byteOffset: "8", line: "3", lineContinuation: false },
+    selections: [{ anchorByte: "0", activeByte: "0" }], bookmarks: [],
+  });
+  render(<EditorViewport document={{ documentId: "document-1", name: "Long", byteLen: "100000", revision: "0", encoding: "utf8" }}
+    onDocumentChange={() => undefined} onStatus={() => undefined} />);
+  await screen.findByRole("button", { name: "Document map" });
+  act(() => resizeObserverCallbacks.forEach((callback) =>
+    callback([{ contentRect: { height: 87.5 } } as ResizeObserverEntry], {} as ResizeObserver)));
+  expect(screen.getByText("two")).toBeInTheDocument();
+});
+
 test("a long document's map fits the whole file and a click opens the matching line", async () => {
   const lines = Array.from({ length: 30 }, (_, index) => ({
     line: String(index + 1), startByte: String(index * 10), endByte: String(index * 10 + 10),

@@ -737,7 +737,8 @@ export function EditorViewport({
   // otherwise name a stale one and be refused, dropping the character.
   const editChainRef = useRef<Promise<unknown>>(Promise.resolve());
   const editRevisionRef = useRef<string | null>(null);
-  useEffect(() => { editRevisionRef.current = snapshot?.revision ?? null; }, [snapshot]);
+  // Set before the text is on screen: a key pressed while this was still null would be dropped.
+  useLayoutEffect(() => { editRevisionRef.current = snapshot?.revision ?? null; }, [snapshot]);
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
   const queueEdit = useCallback(
@@ -2116,7 +2117,8 @@ export function EditorViewport({
   // whole document is always visible and a click lands proportionally.
   const fitMap = mapTotalLines !== null && mapTotalLines * MAP_ROW_HEIGHT > mapHeight;
   const mapPoint = (line: string, byteOffset: string) => mapTotalLines === null
-    ? Number(BigInt(byteOffset) * BigInt(mapHeight) / (BigInt(snapshot.documentByteLen) || 1n))
+    // The measured height can be fractional, which BigInt refuses; a pixel position needs no such precision.
+    ? Number(byteOffset) / (Number(snapshot.documentByteLen) || 1) * mapHeight
     : fitMap
       ? Math.max(0, Number(line) - 1) / mapTotalLines * mapHeight
       : Math.max(0, Number(line) - 1) * MAP_ROW_HEIGHT;
