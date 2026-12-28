@@ -18,13 +18,14 @@ npm audit --audit-level=high
 cargo audit
 ```
 
-The audit for 0.7.0 (2026-12-25) has zero known vulnerabilities, in Rust and in
-npm. RustSec also reports 12 transitive warnings, which `cargo audit` allows:
+The audit for 0.8.0 (2026-12-29) has zero known vulnerabilities, in Rust and in
+npm. RustSec also reports 13 transitive warnings, which `cargo audit` allows:
 unmaintained `chrono`, `proc-macro-error`, `ttf-parser`, `zbus_names`, `zvariant`
 and `zvariant_derive`; unsound `glib`, `tao` and `tokio`; and yanked versions of
-`async-executor`, `clipboard-win` and `pin-project-lite`. Review their dependency
+`async-executor`, `clipboard-win`, `field-offset` and `pin-project-lite`. Review their dependency
 paths (`cargo tree -i <crate> --target all`) and usage before public distribution.
 `paste` left with boa_engine 0.22, and the `fast-float` vulnerability with Boa 0.20.
+zbus 5.19.1 fixes RUSTSEC-2026-0724.
 
 The separate `fuzz/` workspace uses nightly Rust and `cargo-fuzz`. Before a
 release, run the document model and the binary property list reader for five

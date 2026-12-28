@@ -90,6 +90,7 @@ brew install --cask nulis
 
 - **Find and replace** in the current file, with match case, whole words, regular expressions that can never hang (even on huge files), capture groups in the replacement (`$1`, `${name}`), search within columns, multi-line matches, and Replace All as one undo step.
 - **Find in files** across a folder, with fixed limits on files and results.
+- **A header that stays put.** In CSV and TSV files, **Freeze First Line** keeps the first line at the top while the rest scrolls.
 - **Go to line**, a **symbols list** per document, bracket matching, and a document map.
 
 ### Languages
@@ -111,7 +112,7 @@ brew install --cask nulis
   - Only the changed text is rewritten: comments, spacing, order, encoding and line endings elsewhere stay byte for byte, and each edit is one Undo step.
 - **Hexadecimal editor** with synchronized hex and text columns, for files of any size.
 - **Compare and merge** two documents (text by line, binary by byte) and **compare folders**.
-- **Markdown preview** with GitHub-style syntax and local images.
+- **Markdown preview** with GitHub-style syntax and local images. Markdown files open formatted, with their text one click away.
 - **Print and Export to PDF**, with a Page Setup dialog (paper, margins, font size, colors, line numbers, header and footer) and a live preview. Printed pages and the PDF match line for line. Large files export in the background with progress and Cancel; a selection or a hex dump can be exported too, and Markdown in View mode prints formatted.
 - **Integrated terminal** running the platform's default shell.
 
@@ -133,7 +134,7 @@ brew install --cask nulis
 
 ## Project status
 
-The current release is Nulis 0.7.0, and Nulis is under active development. The features above are implemented and covered by automated tests. On every push, CI builds the macOS, Windows, and Linux packages, installs each one as a user would, and starts it. Tagged releases are built, checked, and published the same way. [docs/PLATFORM_MATRIX.md](docs/PLATFORM_MATRIX.md) records what has been checked on each system.
+The current release is Nulis 0.8.0, and Nulis is under active development. The features above are implemented and covered by automated tests. On every push, CI builds the macOS, Windows, and Linux packages, installs each one as a user would, and starts it. Tagged releases are built, checked, and published the same way. [docs/PLATFORM_MATRIX.md](docs/PLATFORM_MATRIX.md) records what has been checked on each system.
 
 Known limits:
 
