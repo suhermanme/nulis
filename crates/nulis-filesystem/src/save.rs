@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, Metadata},
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
     time::SystemTime,
 };
 use tempfile::{Builder, NamedTempFile};
@@ -48,6 +48,7 @@ pub fn fingerprint(path: &Path) -> io::Result<Option<FileFingerprint>> {
 
 /// Writes a same-directory temporary file, validates and syncs it, checks that
 /// the destination has not changed, and atomically replaces it where supported.
+/// A symbolic link is followed: the file it points to is replaced, not the link.
 ///
 /// # Errors
 /// Returns without replacing the destination if writing, validation, syncing,
@@ -60,6 +61,8 @@ pub fn save_atomic<F>(
 where
     F: FnOnce(&mut File) -> io::Result<u64>,
 {
+    let resolved = resolve_link(destination)?;
+    let destination = resolved.as_path();
     let before = fingerprint(destination)?;
     if before.as_ref() != expected {
         return Err(SaveError::ConcurrentModification);
@@ -107,6 +110,21 @@ where
     persisted.sync_all()?;
     sync_directory(parent)?;
     fingerprint(destination)?.ok_or(SaveError::ReplacementMissing)
+}
+
+/// The file a symbolic link leads to, or the path itself when it is not one.
+fn resolve_link(path: &Path) -> io::Result<PathBuf> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => match fs::canonicalize(path) {
+            // The link's file is gone: create it where the link points.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let target = fs::read_link(path)?;
+                Ok(path.parent().unwrap_or(Path::new("")).join(target))
+            }
+            resolved => resolved,
+        },
+        _ => Ok(path.to_path_buf()),
+    }
 }
 
 /// Atomically replaces `destination` with the finished temporary file.
@@ -249,6 +267,33 @@ mod tests {
         table.replace(3, 4, b"Nulis").expect("edit");
         save_atomic(&path, Some(&expected), |file| table.write_to(file)).expect("save");
         assert_eq!(fs::read(&path).expect("read"), b"012Nulis789");
+        fs::remove_dir_all(directory).expect("cleanup");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_through_a_symbolic_link_keeps_the_link() {
+        use std::os::unix::fs::symlink;
+        let directory = fixture("symlink");
+        fs::create_dir(directory.join("real")).expect("folder");
+        let real = directory.join("real/data.txt");
+        let link = directory.join("link.txt");
+        fs::write(&real, b"old").expect("original");
+        symlink("real/data.txt", &link).expect("link");
+        for text in ["first save", "second save"] {
+            let expected = fingerprint(&link).expect("fingerprint");
+            save_atomic(&link, expected.as_ref(), |file| {
+                use std::io::Write as _;
+                file.write_all(text.as_bytes())?;
+                Ok(text.len() as u64)
+            })
+            .expect("save");
+            assert!(fs::symlink_metadata(&link).expect("link").is_symlink());
+            assert_eq!(fs::read_to_string(&real).expect("real file"), text);
+            // A link whose file was removed creates it again.
+            fs::remove_file(&real).expect("remove");
+        }
+        assert_no_temporary_files(&directory.join("real"));
         fs::remove_dir_all(directory).expect("cleanup");
     }
 

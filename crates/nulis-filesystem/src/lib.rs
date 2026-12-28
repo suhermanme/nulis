@@ -5,6 +5,7 @@ mod places;
 mod recovery;
 mod save;
 mod session;
+mod stable;
 mod workspace;
 
 pub use compare::{
@@ -19,6 +20,7 @@ pub use session::{
     DEFAULT_WORKSPACE_NAME, MAX_LAYOUT_DEPTH, MAX_LAYOUT_GROUPS, MAX_LAYOUT_PANES,
     MAX_WORKSPACE_NAME_CHARS, SESSION_SCHEMA_VERSION,
 };
+pub use stable::{StableSource, MAX_COPIED_SOURCE_BYTES};
 pub use workspace::{
     WorkspaceDirectory, WorkspaceEntry, WorkspaceEntryKind, WorkspaceError, WorkspaceFileList,
     WorkspaceService, WorkspaceSummary, MAX_WORKSPACE_DIRECTORY_ENTRIES, MAX_WORKSPACE_FILE_LIST,

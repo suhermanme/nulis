@@ -30,7 +30,7 @@ export function useExternalChanges({ desktopShell, sessionReady, documents, upse
   const [externalPrompt, setExternalPrompt] = useState<{
     kind: "modified" | "deleted" | "confirmReload"; document: DocumentSummary;
   } | null>(null);
-  // Outside changes already asked about, as `documentId:kind`, so each is asked once.
+  // Outside changes already asked about, so each is asked once and a later one again.
   const promptedChanges = useRef(new Set<string>());
   const externalPromptRef = useRef(externalPrompt);
   externalPromptRef.current = externalPrompt;
@@ -46,6 +46,7 @@ export function useExternalChanges({ desktopShell, sessionReady, documents, upse
     return () => { window.clearInterval(timer); window.removeEventListener("focus", check); };
   }, [desktopShell, sessionReady]);
 
+  const promptKey = (change: ExternalChange) => `${change.documentId}:${change.kind}:${change.stamp}`;
   const forgetPrompts = (documentId: string) => {
     for (const key of [...promptedChanges.current]) if (key.startsWith(`${documentId}:`)) promptedChanges.current.delete(key);
   };
@@ -102,10 +103,10 @@ export function useExternalChanges({ desktopShell, sessionReady, documents, upse
         id: "editor.externalChanges", context: { windowId: "main" }, arguments: {},
       });
       if (!Array.isArray(changes)) return;
-      const next = changes.find((change) => !promptedChanges.current.has(`${change.documentId}:${change.kind}`));
+      const next = changes.find((change) => !promptedChanges.current.has(promptKey(change)));
       const document = next && documentsRef.current.find((item) => item.documentId === next.documentId);
       if (!next || !document) return;
-      promptedChanges.current.add(`${next.documentId}:${next.kind}`);
+      promptedChanges.current.add(promptKey(next));
       setExternalPrompt({ kind: next.kind, document: { ...document, dirty: next.dirty } });
     } catch {
       // A failed check is retried on the next focus or tick.

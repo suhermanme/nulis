@@ -2641,3 +2641,104 @@ describe("requests sent before the first viewport", () => {
     expect(calls("search.find")[2]?.[0].arguments).toMatchObject({ query: "two" });
   });
 });
+
+describe("fast typing with a slow core", () => {
+  /** A core that answers one call at a time, each after `delay` ms, and refuses stale edits. */
+  async function setup(delay: number) {
+    let text = "", caret = 0, rev = 0;
+    const undo: string[] = [];
+    const refused: string[] = [];
+    const viewport = () => ({
+      documentId: "document-1", revision: String(rev), documentByteLen: String(text.length), encoding: "utf8" as const,
+      lines: [{ line: "1", startByte: "0", endByte: String(text.length), text, sourceByteWidths: [...text].map(() => 1), continuation: false, truncated: false }],
+      selections: [{ anchorByte: String(caret), activeByte: String(caret) }], bookmarks: [],
+    });
+    const summary = () => ({ documentId: "document-1", name: "Untitled", byteLen: String(text.length), revision: String(rev), encoding: "utf8" as const });
+    let queue: Promise<unknown> = Promise.resolve();
+    vi.mocked(getViewport).mockReset().mockImplementation(async () => viewport());
+    vi.mocked(executeCommand).mockReset().mockImplementation((request) => {
+      const run = async () => {
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        const given = (request.arguments ?? {}) as Record<string, string>;
+        if (given.expectedRevision !== undefined && given.expectedRevision !== String(rev)) {
+          refused.push(request.id);
+          throw new Error("stale revision");
+        }
+        const selection = () => [{ anchorByte: String(caret), activeByte: String(caret) }];
+        switch (request.id) {
+          case "editor.insertText":
+            undo.push(text);
+            text = text.slice(0, caret) + given.text + text.slice(caret);
+            caret += given.text?.length ?? 0;
+            rev += 1;
+            return summary();
+          case "editor.undo":
+            text = undo.pop() ?? text;
+            caret = text.length;
+            rev += 1;
+            return summary();
+          case "editor.moveHorizontal": caret = given.direction === "lineStart" ? 0 : Math.max(0, caret - 1); return selection();
+          case "editor.moveVertical": caret = given.direction === "up" ? 0 : text.length; return selection();
+          case "editor.setSelections":
+            caret = Number((given.selections as unknown as Array<{ activeByte: string }>)[0]?.activeByte);
+            return selection();
+          default: return summary();
+        }
+      };
+      const result = queue.then(run);
+      queue = result.catch(() => undefined);
+      return result as never;
+    });
+    function View() {
+      const [shown, setShown] = useState<DocumentSummary>(summary());
+      return <EditorViewport document={shown} onDocumentChange={setShown} onStatus={() => undefined} />;
+    }
+    render(<View />);
+    const input = await screen.findByRole("textbox", { name: "Untitled editor" });
+    await screen.findByText("1 caret");
+    const wait = (ms: number) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
+    return { input, wait, refused, text: () => text };
+  }
+
+  test.each([
+    ["Home", ["a", "b", "c", "Home", "X"], "Xabc"],
+    ["Left", ["a", "b", "c", "ArrowLeft", "X"], "abXc"],
+    ["Up", ["a", "b", "c", "ArrowUp", "X"], "Xabc"],
+    ["Undo", ["a", "b", "c", "undo", "X", "Y"], "abXY"],
+    ["Paste", ["a", "paste", "X"], "aPASTEX"],
+  ])("%s takes its place among the typed keys", async (_name, keys, expected) => {
+    vi.mocked(readText).mockResolvedValue("PASTE");
+    const core = await setup(60);
+    for (const key of keys) {
+      if (key === "undo") fireEvent.keyDown(core.input, { key: "z", ctrlKey: true });
+      else if (key === "paste") {
+        fireEvent.contextMenu(core.input);
+        fireEvent.click(await screen.findByRole("menuitem", { name: /^Paste/ }));
+      }
+      else fireEvent.keyDown(core.input, { key });
+      await core.wait(30);
+    }
+    await core.wait(700);
+    expect(core.text()).toBe(expected);
+    expect(core.refused).toEqual([]);
+  });
+
+  test("a click lands where it was made although typing is still arriving", async () => {
+    const core = await setup(60);
+    for (const key of ["a", "b"]) fireEvent.keyDown(core.input, { key });
+    await core.wait(400);
+    // At the start: "Z" goes in before "ab", and the click after "ab" still means there.
+    fireEvent.keyDown(core.input, { key: "Home" });
+    await core.wait(200);
+    fireEvent.keyDown(core.input, { key: "Z" });
+    const line = document.querySelector<HTMLElement>(".editor-line");
+    expect(line).not.toBeNull();
+    if (line) {
+      fireEvent.pointerDown(line, { button: 0, detail: 3, pointerId: 1 });
+      fireEvent.pointerUp(window, { pointerId: 1 });
+    }
+    fireEvent.keyDown(core.input, { key: "Y" });
+    await core.wait(700);
+    expect(core.text()).toBe("ZabY");
+  });
+});

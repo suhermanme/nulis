@@ -190,6 +190,8 @@ function copyModifierHeld(event: { altKey: boolean; ctrlKey: boolean }): boolean
   return /Mac|iPhone|iPad/.test(navigator.platform) ? event.altKey : event.ctrlKey;
 }
 /** Said instead of success when an edit could not run yet. */
+/** Edits remembered for placing a click made on text drawn before them. */
+const MAX_EDIT_SHIFTS = 64;
 const NOT_LOADED = "The document is still loading; nothing was changed";
 
 const FIRST_CURSOR: ViewportCursor = {
@@ -334,7 +336,18 @@ export function EditorViewport({
   const viewDomId = useId();
   const instructionsId = `${viewDomId}-instructions`;
   const linesId = `${viewDomId}-lines`;
-  const [snapshot, setSnapshot] = useState<ViewportSnapshot | null>(null);
+  const [snapshot, setRenderedSnapshot] = useState<ViewportSnapshot | null>(null);
+  // The newest snapshot, before React has drawn it: queued edits and caret
+  // moves (see `enqueue`) follow each other faster than the screen does.
+  const snapshotRef = useRef<ViewportSnapshot | null>(null);
+  const setSnapshot = useCallback((
+    next: ViewportSnapshot | null | ((current: ViewportSnapshot | null) => ViewportSnapshot | null),
+  ) => {
+    snapshotRef.current = typeof next === "function" ? next(snapshotRef.current) : next;
+    setRenderedSnapshot(snapshotRef.current);
+  }, []);
+  const drawnSnapshotRef = useRef<ViewportSnapshot | null>(null);
+  useLayoutEffect(() => { drawnSnapshotRef.current = snapshot; }, [snapshot]);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(500);
   const [compositionText, setCompositionText] = useState("");
@@ -371,8 +384,6 @@ export function EditorViewport({
   const [columnMode, setColumnMode] = useState(false);
   const [goToOpen, setGoToOpen] = useState(false);
   const [goToLine, setGoToLine] = useState("");
-  const snapshotRef = useRef<ViewportSnapshot | null>(null);
-  snapshotRef.current = snapshot;
   const surfaceRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -787,39 +798,81 @@ export function EditorViewport({
     return true;
   }, [onStatus, readOnly]);
 
-  // Typed edits run strictly one after another. Each must name the revision
-  // it follows, and a key pressed before the previous edit has returned would
-  // otherwise name a stale one and be refused, dropping the character.
+  // Edits and caret moves run strictly one after another, in the order they
+  // were asked for. An edit must name the revision it follows, and a key
+  // pressed before the previous edit has returned would otherwise name a stale
+  // one and be refused, dropping the character; a caret move that overtook
+  // typing would put the letters in the wrong place.
   const editChainRef = useRef<Promise<unknown>>(Promise.resolve());
   const editRevisionRef = useRef<string | null>(null);
   // Set before the text is on screen: a key pressed while this was still null would be dropped.
-  useLayoutEffect(() => { editRevisionRef.current = snapshot?.revision ?? null; }, [snapshot]);
+  // A snapshot drawn late must not take the revision back to before an edit.
+  const editDocumentRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const known = editRevisionRef.current;
+    if (snapshot && known !== null && editDocumentRef.current === snapshot.documentId
+      && BigInt(snapshot.revision) < BigInt(known)) return;
+    editDocumentRef.current = snapshot?.documentId ?? null;
+    editRevisionRef.current = snapshot?.revision ?? null;
+  }, [snapshot]);
+  /** Runs after everything asked for before it. Never call it (or anything
+   * that calls it) from inside `run` and wait: that would wait for itself. */
+  const enqueue = useCallback(<T,>(run: () => Promise<T>): Promise<T> => {
+    const result = editChainRef.current.then(run, run);
+    editChainRef.current = result.catch(() => undefined);
+    return result;
+  }, []);
+  // Where recent edits changed the text, to place a click made on text drawn before them.
+  const editShiftsRef = useRef<Array<{ documentId: string; revision: bigint; at: bigint; least: bigint; delta: bigint }>>([]);
+  /** Where a position in the text of `shown` is now, after the edits since. */
+  const currentByte = useCallback((byte: string, shown: ViewportSnapshot | null): string => {
+    if (!shown) return byte;
+    let position = BigInt(byte);
+    for (const { documentId, revision, at, least, delta } of editShiftsRef.current) {
+      if (documentId !== shown.documentId || revision <= BigInt(shown.revision) || position < at) continue;
+      const moved = position + delta;
+      position = moved > least ? moved : least;
+    }
+    return position.toString();
+  }, []);
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
-  const queueEdit = useCallback(
-    (
+  /** One edit against the newest revision; call it from inside the queue. */
+  const runEdit = useCallback(
+    async (
       id: "editor.insertText" | "editor.newline" | "editor.tab" | "editor.deleteBackward" | "editor.deleteForward"
         | "completion.accept",
       details: Record<string, unknown>,
     ) => {
-      const run = async () => {
-        const revision = editRevisionRef.current;
-        if (revision === null) return false;
-        const updated = await executeCommand<DocumentSummary>({
-          id,
-          context: { windowId: "main", documentId: document.documentId },
-          arguments: { expectedRevision: revision, ...details },
-        });
-        editRevisionRef.current = updated.revision;
-        onDocumentChange(updated);
-        await refreshRef.current();
-        return true;
-      };
-      const result = editChainRef.current.then(run, run);
-      editChainRef.current = result.catch(() => undefined);
-      return result;
+      const revision = editRevisionRef.current;
+      if (revision === null) return false;
+      const before = snapshotRef.current;
+      const updated = await executeCommand<DocumentSummary>({
+        id,
+        context: { windowId: "main", documentId: document.documentId },
+        arguments: { expectedRevision: revision, ...details },
+      });
+      editRevisionRef.current = updated.revision;
+      onDocumentChange(updated);
+      await refreshRef.current();
+      const caret = before?.selections[0];
+      if (before && caret) {
+        const [anchor, active] = [BigInt(caret.anchorByte), BigInt(caret.activeByte)];
+        const at = anchor < active ? anchor : active;
+        // Backspace leaves the caret before where the edit began: nothing after it moves further back.
+        const after = BigInt(snapshotRef.current?.selections[0]?.activeByte ?? at);
+        editShiftsRef.current = [...editShiftsRef.current.slice(-(MAX_EDIT_SHIFTS - 1)), {
+          documentId: before.documentId, revision: BigInt(updated.revision),
+          at, least: after < at ? after : at, delta: BigInt(updated.byteLen) - BigInt(before.documentByteLen),
+        }];
+      }
+      return true;
     },
     [document.documentId, onDocumentChange],
+  );
+  const queueEdit = useCallback(
+    (...edit: Parameters<typeof runEdit>) => enqueue(() => runEdit(...edit)),
+    [enqueue, runEdit],
   );
 
   const insertText = useCallback(
@@ -861,51 +914,56 @@ export function EditorViewport({
     async (cut: boolean, append = false) => {
       if (cut && refuseEdit()) return;
       try {
-        const payload = await executeCommand<ClipboardPayload>({
-          id: "editor.selectionText",
-          context: { windowId: "main", documentId: document.documentId },
-          arguments: null,
-        });
-        if (payload.text.length === 0) {
-          onStatus("No text selected");
-          return;
-        }
-        const written = append ? appendedClipboard(await readText().catch(() => ""), payload.text) : payload.text;
-        await writeText(written);
-        onClipboardText?.(written);
-        if (cut) {
-          const updated = await executeCommand<DocumentSummary>({
-            id: "editor.deleteSelection",
+        await enqueue(async () => {
+          const payload = await executeCommand<ClipboardPayload>({
+            id: "editor.selectionText",
             context: { windowId: "main", documentId: document.documentId },
-            arguments: { expectedRevision: payload.revision },
+            arguments: null,
           });
-          onDocumentChange(updated);
-          await refresh();
-        }
-        const qualifier = payload.hadInvalidUtf8 ? " with replacement characters" : "";
-        onStatus(`${cut ? "Cut" : "Copied"}${append ? " and appended to the clipboard" : ""}${qualifier}`);
+          if (payload.text.length === 0) {
+            onStatus("No text selected");
+            return;
+          }
+          const written = append ? appendedClipboard(await readText().catch(() => ""), payload.text) : payload.text;
+          await writeText(written);
+          onClipboardText?.(written);
+          if (cut) {
+            const updated = await executeCommand<DocumentSummary>({
+              id: "editor.deleteSelection",
+              context: { windowId: "main", documentId: document.documentId },
+              arguments: { expectedRevision: payload.revision },
+            });
+            editRevisionRef.current = updated.revision;
+            onDocumentChange(updated);
+            await refreshRef.current();
+          }
+          const qualifier = payload.hadInvalidUtf8 ? " with replacement characters" : "";
+          onStatus(`${cut ? "Cut" : "Copied"}${append ? " and appended to the clipboard" : ""}${qualifier}`);
+        });
       } catch (error: unknown) {
         onStatus(error instanceof Error ? error.message : "Clipboard operation failed");
       }
     },
-    [document.documentId, onClipboardText, onDocumentChange, onStatus, refresh, refuseEdit],
+    [document.documentId, enqueue, onClipboardText, onDocumentChange, onStatus, refuseEdit],
   );
 
   /** Paste & Copy: the selection goes to the clipboard and the clipboard's text replaces it. */
   const swapWithClipboard = async () => {
     if (refuseEdit()) return;
     try {
-      const pasted = await readText();
-      if (!pasted) { onStatus("The clipboard holds no text"); return; }
-      const payload = await executeCommand<ClipboardPayload>({
-        id: "editor.selectionText",
-        context: { windowId: "main", documentId: document.documentId },
-        arguments: null,
+      await enqueue(async () => {
+        const pasted = await readText();
+        if (!pasted) { onStatus("The clipboard holds no text"); return; }
+        const payload = await executeCommand<ClipboardPayload>({
+          id: "editor.selectionText",
+          context: { windowId: "main", documentId: document.documentId },
+          arguments: null,
+        });
+        if (payload.text.length === 0) { onStatus("Select the text to swap with the clipboard"); return; }
+        await writeText(payload.text);
+        onClipboardText?.(payload.text);
+        if (await runEdit("editor.insertText", { text: pasted, overwrite: false })) onStatus("Swapped the selection with the clipboard");
       });
-      if (payload.text.length === 0) { onStatus("Select the text to swap with the clipboard"); return; }
-      await writeText(payload.text);
-      onClipboardText?.(payload.text);
-      if (await queueEdit("editor.insertText", { text: pasted, overwrite: false })) onStatus("Swapped the selection with the clipboard");
     } catch (error: unknown) {
       onStatus(error instanceof Error ? error.message : "Clipboard operation failed");
     }
@@ -939,19 +997,27 @@ export function EditorViewport({
   const runHistory = useCallback(
     async (command: "editor.undo" | "editor.redo") => {
       if (refuseEdit()) return;
-      const updated = await executeCommand<DocumentSummary>({
-        id: command,
-        context: { windowId: "main", documentId: document.documentId },
-        arguments: null,
-      });
-      onDocumentChange(updated);
-      await refresh();
-      onStatus(command === "editor.undo" ? "Undo" : "Redo");
+      try {
+        await enqueue(async () => {
+          const updated = await executeCommand<DocumentSummary>({
+            id: command,
+            context: { windowId: "main", documentId: document.documentId },
+            arguments: null,
+          });
+          editRevisionRef.current = updated.revision;
+          onDocumentChange(updated);
+          await refreshRef.current();
+        });
+        onStatus(command === "editor.undo" ? "Undo" : "Redo");
+      } catch (error: unknown) {
+        onStatus(error instanceof Error ? error.message : command === "editor.undo" ? "Could not undo" : "Could not redo");
+      }
     },
-    [document.documentId, onDocumentChange, onStatus, refresh, refuseEdit],
+    [document.documentId, enqueue, onDocumentChange, onStatus, refuseEdit],
   );
 
-  const commitSelections = useCallback(
+  /** Sets the selections; call it from inside the queue. */
+  const applySelections = useCallback(
     async (selections: Selection[]) => {
       await executeCommand<Selection[]>({
         id: "editor.setSelections",
@@ -960,11 +1026,22 @@ export function EditorViewport({
       });
       setSnapshot((current) => current ? { ...current, selections } : current);
     },
-    [document.documentId],
+    [document.documentId, setSnapshot],
+  );
+
+  /** Sets the selections picked on the text now shown, after earlier edits. */
+  const commitSelections = useCallback(
+    (selections: Selection[]) => {
+      const shown = drawnSnapshotRef.current;
+      return enqueue(() => applySelections(selections.map(({ anchorByte, activeByte }) => ({
+        anchorByte: currentByte(anchorByte, shown), activeByte: currentByte(activeByte, shown),
+      }))));
+    },
+    [applySelections, currentByte, enqueue],
   );
 
   const commitRectangularSelection = useCallback(
-    async (selection: RectangularSelection) => {
+    (selection: RectangularSelection) => enqueue(async () => {
       const committed = await executeCommand<RectangularSelection>({
         id: "editor.setRectangularSelection",
         context: { windowId: "main", documentId: document.documentId },
@@ -982,12 +1059,13 @@ export function EditorViewport({
             rectangularSelection: committed,
           }
         : current);
-    },
-    [document.documentId],
+    }),
+    [document.documentId, enqueue, setSnapshot],
   );
 
   const revealSelections = useCallback(
     async (selections: Selection[]) => {
+      const snapshot = snapshotRef.current;
       const active = BigInt(selections[0]?.activeByte ?? "0");
       const frozen = frozenLineRef.current;
       const caretIsVisible = snapshot ? viewportContainsByte(snapshot, active)
@@ -1012,8 +1090,10 @@ export function EditorViewport({
       setScrollTop(0);
       if (surfaceRef.current) surfaceRef.current.scrollTop = 0;
     },
-    [document.documentId, scrollCaretIntoView, snapshot],
+    [document.documentId, scrollCaretIntoView, setSnapshot],
   );
+  const revealRef = useRef(revealSelections);
+  revealRef.current = revealSelections;
 
   useEffect(() => {
     const finishDrag = (event: PointerEvent) => {
@@ -1032,19 +1112,22 @@ export function EditorViewport({
         }
         if (!move.validDrop || !snapshot) return;
         const copy = copyModifierHeld(event);
-        void executeCommand<DocumentSummary>({
-          id: "editor.moveSelectedText",
-          context: { windowId: "main", documentId: document.documentId },
-          arguments: {
-            expectedRevision: snapshot.revision,
-            startByte: move.startByte,
-            endByte: move.endByte,
-            destinationByte: move.destinationByte,
-            copy,
-          },
-        }).then(async (updated) => {
+        // It names the revision it was dragged on, so it is refused, not misplaced, if that is gone.
+        void enqueue(async () => {
+          const updated = await executeCommand<DocumentSummary>({
+            id: "editor.moveSelectedText",
+            context: { windowId: "main", documentId: document.documentId },
+            arguments: {
+              expectedRevision: snapshot.revision,
+              startByte: move.startByte,
+              endByte: move.endByte,
+              destinationByte: move.destinationByte,
+              copy,
+            },
+          });
+          editRevisionRef.current = updated.revision;
           onDocumentChange(updated);
-          await refresh();
+          await refreshRef.current();
           onStatus(copy ? "Copied selected text" : "Moved selected text");
         }).catch((error: unknown) => {
           onStatus(error instanceof Error ? error.message : "Could not move selected text");
@@ -1077,18 +1160,18 @@ export function EditorViewport({
       window.removeEventListener("pointerup", finishDrag);
       window.removeEventListener("pointercancel", finishDrag);
     };
-  }, [commitRectangularSelection, commitSelections, document.documentId, onDocumentChange, onStatus, refresh, snapshot]);
+  }, [commitRectangularSelection, commitSelections, document.documentId, enqueue, onDocumentChange, onStatus, refresh, snapshot]);
 
   const moveHorizontal = useCallback(
-    async (direction: HorizontalDirection, extend: boolean) => {
+    (direction: HorizontalDirection, extend: boolean) => enqueue(async () => {
       const selections = await executeCommand<Selection[]>({
         id: "editor.moveHorizontal",
         context: { windowId: "main", documentId: document.documentId },
         arguments: { direction, extend },
       });
-      await revealSelections(selections);
-    },
-    [document.documentId, revealSelections],
+      await revealRef.current(selections);
+    }),
+    [document.documentId, enqueue],
   );
 
   // The x position Up and Down aim for, kept while the caret only moves vertically.
@@ -1129,12 +1212,21 @@ export function EditorViewport({
     [rowHeight, snapshot, wordWrap],
   );
 
+  const wrappedRowMoveRef = useRef(wrappedRowMove);
+  wrappedRowMoveRef.current = wrappedRowMove;
+  const wordWrapRef = useRef(wordWrap);
+  wordWrapRef.current = wordWrap;
+
   const moveVertical = useCallback(
-    async (direction: "up" | "down", extend: boolean) => {
-      const wrapped = wrappedRowMove(direction, extend);
+    (direction: "up" | "down", extend: boolean) => enqueue(async () => {
+      // Moving by visual row measures the screen, which must show the latest edit first.
+      for (let wait = 0; wordWrapRef.current && wait < 20 && drawnSnapshotRef.current !== snapshotRef.current; wait += 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, 5));
+      }
+      const wrapped = wrappedRowMoveRef.current(direction, extend);
       if (wrapped) {
-        await commitSelections(wrapped);
-        await revealSelections(wrapped);
+        await applySelections(wrapped);
+        await revealRef.current(wrapped);
         return;
       }
       const selections = await executeCommand<Selection[]>({
@@ -1142,29 +1234,34 @@ export function EditorViewport({
         context: { windowId: "main", documentId: document.documentId },
         arguments: { direction, extend },
       });
-      await revealSelections(selections);
-    },
-    [commitSelections, document.documentId, revealSelections, wrappedRowMove],
+      await revealRef.current(selections);
+    }),
+    [applySelections, document.documentId, enqueue],
   );
 
   const transformSelections = useCallback(
     async (transform: TextTransformName) => {
       if (refuseEdit()) return;
-      if (!snapshot) { onStatus(NOT_LOADED); return; }
       try {
-        const updated = await executeCommand<DocumentSummary>({
-          id: "editor.transformSelections",
-          context: { windowId: "main", documentId: document.documentId },
-          arguments: { expectedRevision: snapshot.revision, transform },
+        const ran = await enqueue(async () => {
+          const revision = editRevisionRef.current;
+          if (revision === null) return false;
+          const updated = await executeCommand<DocumentSummary>({
+            id: "editor.transformSelections",
+            context: { windowId: "main", documentId: document.documentId },
+            arguments: { expectedRevision: revision, transform },
+          });
+          editRevisionRef.current = updated.revision;
+          onDocumentChange(updated);
+          await refreshRef.current();
+          return true;
         });
-        onDocumentChange(updated);
-        await refresh();
-        onStatus(TRANSFORM_STATUS[transform]);
+        onStatus(ran ? TRANSFORM_STATUS[transform] : NOT_LOADED);
       } catch (error: unknown) {
         onStatus(error instanceof Error ? error.message : "Text transform failed");
       }
     },
-    [document.documentId, onDocumentChange, onStatus, refresh, refuseEdit, snapshot],
+    [document.documentId, enqueue, onDocumentChange, onStatus, refuseEdit],
   );
 
   const deleteForward = useCallback(async () => {
@@ -1178,17 +1275,19 @@ export function EditorViewport({
 
   const selectAll = useCallback(async () => {
     try {
-      const selections = await executeCommand<Selection[]>({
-        id: "editor.selectAll",
-        context: { windowId: "main", documentId: document.documentId },
-        arguments: null,
+      await enqueue(async () => {
+        const selections = await executeCommand<Selection[]>({
+          id: "editor.selectAll",
+          context: { windowId: "main", documentId: document.documentId },
+          arguments: null,
+        });
+        setSnapshot((current) => current ? { ...current, selections, rectangularSelection: undefined } : current);
       });
-      setSnapshot((current) => current ? { ...current, selections, rectangularSelection: undefined } : current);
       onStatus("Selected all");
     } catch (error: unknown) {
       onStatus(error instanceof Error ? error.message : "Could not select all");
     }
-  }, [document.documentId, onStatus]);
+  }, [document.documentId, enqueue, onStatus, setSnapshot]);
 
   // Line operations join the typed-edit queue so they never act on a stale revision.
   const runLineOperation = useCallback(async (operation: LineOperation) => {
@@ -1206,26 +1305,28 @@ export function EditorViewport({
       await refreshRef.current();
       return true;
     };
-    const result = editChainRef.current.then(run, run);
-    editChainRef.current = result.catch(() => undefined);
+    const result = enqueue(run);
     try {
       // Success is reported only for an edit that ran.
       onStatus(await result ? LINE_OPERATION_STATUS[operation] : NOT_LOADED);
     } catch (error: unknown) {
       onStatus(error instanceof Error ? error.message : "Line operation failed");
     }
-  }, [document.documentId, onDocumentChange, onStatus, refuseEdit]);
+  }, [document.documentId, enqueue, onDocumentChange, onStatus, refuseEdit]);
 
   const pasteFromClipboard = useCallback(async () => {
     if (refuseEdit()) return;
     try {
-      const text = await readText();
-      if (text) await insertText(text);
-      else onStatus("The clipboard holds no text");
+      // Read inside the queue, so a key pressed right after pasting stays after the pasted text.
+      const pasted = await enqueue(async () => {
+        const text = await readText();
+        return text ? await runEdit("editor.insertText", { text, overwrite }) : null;
+      });
+      onStatus(pasted === null ? "The clipboard holds no text" : pasted ? "Edited" : NOT_LOADED);
     } catch (error: unknown) {
       onStatus(error instanceof Error ? error.message : "Could not read the clipboard");
     }
-  }, [insertText, onStatus, refuseEdit]);
+  }, [enqueue, onStatus, overwrite, refuseEdit, runEdit]);
 
   const convertLineEndings = async (target: LineEnding) => {
     if (refuseEdit()) return;
@@ -1242,8 +1343,7 @@ export function EditorViewport({
       await refreshRef.current();
       return result.converted;
     };
-    const result = editChainRef.current.then(run, run);
-    editChainRef.current = result.catch(() => undefined);
+    const result = enqueue(run);
     const label = LINE_ENDING_LABELS[target];
     try {
       const converted = await result;
@@ -1270,8 +1370,7 @@ export function EditorViewport({
       await refreshRef.current();
       return true;
     };
-    const result = editChainRef.current.then(run, run);
-    editChainRef.current = result.catch(() => undefined);
+    const result = enqueue(run);
     try {
       onStatus(await result ? "Deleted bookmarked lines" : NOT_LOADED);
     } catch (error: unknown) {
@@ -1377,8 +1476,7 @@ export function EditorViewport({
       await refreshRef.current();
       return updated;
     };
-    const result = editChainRef.current.then(run, run);
-    editChainRef.current = result.catch(() => undefined);
+    const result = enqueue(run);
     return result;
   };
   const insertNumbers = async () => {
@@ -1459,14 +1557,16 @@ export function EditorViewport({
   }, [editorActionTick, snapshot === null]);
 
   const toggleBookmark = useCallback(async () => {
-    await executeCommand({
-      id: "editor.toggleBookmark",
-      context: { windowId: "main", documentId: document.documentId },
-      arguments: null,
+    await enqueue(async () => {
+      await executeCommand({
+        id: "editor.toggleBookmark",
+        context: { windowId: "main", documentId: document.documentId },
+        arguments: null,
+      });
+      await refreshRef.current();
     });
-    await refresh();
     onStatus("Bookmark toggled");
-  }, [document.documentId, onStatus, refresh]);
+  }, [document.documentId, enqueue, onStatus]);
 
   // Go Back / Go Forward: caret positions from before each jump.
   const backHistory = useRef<string[]>([]);
@@ -1482,22 +1582,26 @@ export function EditorViewport({
   }, []);
   const moveCaretTo = useCallback(async (byte: string) => {
     const selection = { anchorByte: byte, activeByte: byte };
-    await commitSelections([selection]);
-    await revealSelections([selection]);
-  }, [commitSelections, revealSelections]);
+    await enqueue(async () => {
+      await applySelections([selection]);
+      await revealRef.current([selection]);
+    });
+  }, [applySelections, enqueue]);
 
   const moveToBookmark = useCallback(
     async (direction: "previous" | "next") => {
       rememberPosition();
-      const selections = await executeCommand<Selection[]>({
-        id: "editor.moveToBookmark",
-        context: { windowId: "main", documentId: document.documentId },
-        arguments: { direction },
+      await enqueue(async () => {
+        const selections = await executeCommand<Selection[]>({
+          id: "editor.moveToBookmark",
+          context: { windowId: "main", documentId: document.documentId },
+          arguments: { direction },
+        });
+        await revealRef.current(selections);
       });
-      await revealSelections(selections);
       onStatus(`${direction === "next" ? "Next" : "Previous"} bookmark`);
     },
-    [document.documentId, onStatus, revealSelections, rememberPosition],
+    [document.documentId, enqueue, onStatus, rememberPosition],
   );
 
   const clearBookmarks = useCallback(async () => {
@@ -1512,32 +1616,38 @@ export function EditorViewport({
 
   const setEncoding = useCallback(
     async (encoding: TextEncoding) => {
-      const updated = await executeCommand<DocumentSummary>({
-        id: "editor.setEncoding",
-        context: { windowId: "main", documentId: document.documentId },
-        arguments: { encoding },
+      await enqueue(async () => {
+        const updated = await executeCommand<DocumentSummary>({
+          id: "editor.setEncoding",
+          context: { windowId: "main", documentId: document.documentId },
+          arguments: { encoding },
+        });
+        editRevisionRef.current = updated.revision;
+        onDocumentChange(updated);
+        await load(currentCursor);
       });
-      onDocumentChange(updated);
-      await load(currentCursor);
       onStatus(encoding === "utf8" ? "Encoding: UTF-8" : "Encoding: Windows-1252");
     },
-    [currentCursor, document.documentId, load, onDocumentChange, onStatus],
+    [currentCursor, document.documentId, enqueue, load, onDocumentChange, onStatus],
   );
 
   const setLanguage = useCallback(
     async (languageId: string) => {
-      const updated = await executeCommand<DocumentSummary>({
-        id: "language.set",
-        context: { windowId: "main", documentId: document.documentId },
-        arguments: { languageId },
+      await enqueue(async () => {
+        const updated = await executeCommand<DocumentSummary>({
+          id: "language.set",
+          context: { windowId: "main", documentId: document.documentId },
+          arguments: { languageId },
+        });
+        editRevisionRef.current = updated.revision;
+        setCollapsedFolds([]);
+        // The summary carries the new language's tools and preview.
+        onDocumentChange(updated);
+        await load(currentCursor);
       });
-      setCollapsedFolds([]);
-      // The summary carries the new language's tools and preview.
-      onDocumentChange(updated);
-      await load(currentCursor);
       onStatus(`Language: ${languages.find((language) => language.id === languageId)?.displayName ?? languageId}`);
     },
-    [currentCursor, document, languages, load, onDocumentChange, onStatus],
+    [currentCursor, document, enqueue, languages, load, onDocumentChange, onStatus],
   );
 
   const searchOptions = useCallback((): SearchOptions => ({
@@ -1573,41 +1683,43 @@ export function EditorViewport({
   }, [document.documentId, findQuery, highlightMatches, searchOptions, snapshot?.revision, visibleEnd, visibleStart]);
 
   const runFind = useCallback(async (direction: "previous" | "next") => {
-    if (!snapshot || findQuery.length === 0) {
+    if (!snapshotRef.current || findQuery.length === 0) {
       onStatus("Enter text to find");
       return;
     }
-    const primary = snapshot.selections[0] ?? { anchorByte: "0", activeByte: "0" };
-    const anchor = BigInt(primary.anchorByte);
-    const active = BigInt(primary.activeByte);
-    const startByte = direction === "next"
-      ? (anchor > active ? anchor : active)
-      : (anchor < active ? anchor : active);
     try {
-      const result = await executeCommand<FindResult>({
-        id: "search.find",
-        context: { windowId: "main", documentId: document.documentId },
-        arguments: {
-          query: findQuery,
-          options: searchOptions(),
-          startByte: startByte.toString(),
-          direction,
-          wrap: true,
-        },
+      await enqueue(async () => {
+        const primary = snapshotRef.current?.selections[0] ?? { anchorByte: "0", activeByte: "0" };
+        const anchor = BigInt(primary.anchorByte);
+        const active = BigInt(primary.activeByte);
+        const startByte = direction === "next"
+          ? (anchor > active ? anchor : active)
+          : (anchor < active ? anchor : active);
+          const result = await executeCommand<FindResult>({
+            id: "search.find",
+            context: { windowId: "main", documentId: document.documentId },
+            arguments: {
+              query: findQuery,
+              options: searchOptions(),
+              startByte: startByte.toString(),
+              direction,
+              wrap: true,
+            },
+          });
+          if (!result.selection) {
+            setCurrentFindMatch(null);
+            onStatus(`No matches for “${findQuery}”`);
+            return;
+          }
+          setCurrentFindMatch(result.selection);
+          rememberPosition();
+          await revealRef.current([result.selection]);
+          onStatus(`${result.wrapped ? "Wrapped to " : ""}${direction} match`);
       });
-      if (!result.selection) {
-        setCurrentFindMatch(null);
-        onStatus(`No matches for “${findQuery}”`);
-        return;
-      }
-      setCurrentFindMatch(result.selection);
-      rememberPosition();
-      await revealSelections([result.selection]);
-      onStatus(`${result.wrapped ? "Wrapped to " : ""}${direction} match`);
     } catch (error: unknown) {
       onStatus(error instanceof Error ? error.message : "Search failed");
     }
-  }, [document.documentId, findQuery, onStatus, rememberPosition, revealSelections, searchOptions, snapshot]);
+  }, [document.documentId, enqueue, findQuery, onStatus, rememberPosition, searchOptions]);
 
   const replaceCurrent = useCallback(async () => {
     if (!snapshot) return;
@@ -1629,26 +1741,29 @@ export function EditorViewport({
       : primary.activeByte;
     try {
       // The core checks the range is still a match and fills in group references ($1, ${name}).
-      const updated = await executeCommand<DocumentSummary>({
-        id: "search.replaceMatch",
-        context: { windowId: "main", documentId: document.documentId },
-        arguments: {
-          expectedRevision: snapshot.revision,
-          query: findQuery,
-          replacement,
-          options: searchOptions(),
-          startByte: start,
-          endByte: end,
-        },
+      await enqueue(async () => {
+        const updated = await executeCommand<DocumentSummary>({
+          id: "search.replaceMatch",
+          context: { windowId: "main", documentId: document.documentId },
+          arguments: {
+            expectedRevision: snapshot.revision,
+            query: findQuery,
+            replacement,
+            options: searchOptions(),
+            startByte: start,
+            endByte: end,
+          },
+        });
+        editRevisionRef.current = updated.revision;
+        onDocumentChange(updated);
+        setCurrentFindMatch(null);
+        await refreshRef.current();
       });
-      onDocumentChange(updated);
-      setCurrentFindMatch(null);
-      await refresh();
       onStatus("Replaced match");
     } catch (error: unknown) {
       onStatus(error instanceof Error ? error.message : "Replace failed");
     }
-  }, [currentFindMatch, document.documentId, findQuery, onDocumentChange, onStatus, refresh, replacement, runFind, searchOptions, snapshot]);
+  }, [currentFindMatch, document.documentId, enqueue, findQuery, onDocumentChange, onStatus, replacement, runFind, searchOptions, snapshot]);
 
   const replaceAll = useCallback(async (within?: { startByte: string; endByte: string }) => {
     if (!snapshot || findQuery.length === 0) {
@@ -1656,25 +1771,30 @@ export function EditorViewport({
       return;
     }
     try {
-      const result = await executeCommand<ReplaceAllResult>({
-        id: "search.replaceAll",
-        context: { windowId: "main", documentId: document.documentId },
-        arguments: {
-          expectedRevision: snapshot.revision,
-          query: findQuery,
-          replacement,
-          options: searchOptions(),
-          ...(within ? { within } : {}),
-        },
+      const result = await enqueue(async () => {
+        const result = await executeCommand<ReplaceAllResult>({
+          id: "search.replaceAll",
+          context: { windowId: "main", documentId: document.documentId },
+          arguments: {
+            // A range was picked on the text shown, so it holds for that revision only.
+            expectedRevision: within ? snapshot.revision : editRevisionRef.current ?? snapshot.revision,
+            query: findQuery,
+            replacement,
+            options: searchOptions(),
+            ...(within ? { within } : {}),
+          },
+        });
+        editRevisionRef.current = result.document.revision;
+        onDocumentChange(result.document);
+        setCurrentFindMatch(null);
+        await refreshRef.current();
+        return result;
       });
-      onDocumentChange(result.document);
-      setCurrentFindMatch(null);
-      await refresh();
       onStatus(`Replaced ${result.replacements} match${result.replacements === 1 ? "" : "es"}`);
     } catch (error: unknown) {
       onStatus(error instanceof Error ? error.message : "Replace all failed");
     }
-  }, [document.documentId, findQuery, onDocumentChange, onStatus, refresh, replacement, searchOptions, snapshot]);
+  }, [document.documentId, enqueue, findQuery, onDocumentChange, onStatus, replacement, searchOptions, snapshot]);
 
   const runGoToLine = () => {
     const match = /^([1-9]\d{0,18})(?:\s*[:,]\s*([1-9]\d{0,8}))?$/.exec(goToLine.trim());
@@ -1682,7 +1802,8 @@ export function EditorViewport({
     const line = match[1] ?? "1";
     const column = Number(match[2] ?? "1");
     rememberPosition();
-    void getViewportLine({ documentId: document.documentId, line, maxBytes: VIEWPORT_BYTES }).then(async (revealed) => {
+    void enqueue(async () => {
+      const revealed = await getViewportLine({ documentId: document.documentId, line, maxBytes: VIEWPORT_BYTES });
       const first = revealed.lines[0];
       // The column counts characters; it stops at the end of the line.
       const characters = first ? Array.from(first.text) : [];
@@ -1694,7 +1815,7 @@ export function EditorViewport({
       setSnapshot(revealed);
       setScrollTop(0);
       if (surfaceRef.current) surfaceRef.current.scrollTop = 0;
-      await commitSelections([{ anchorByte: caret, activeByte: caret }]);
+      await applySelections([{ anchorByte: caret, activeByte: caret }]);
       setGoToOpen(false);
       inputRef.current?.focus({ preventScroll: true });
       onStatus(first?.line === line ? `Line ${line}` : `Line ${line} is past the end; showing line ${first?.line ?? "1"}`);
@@ -1830,14 +1951,17 @@ export function EditorViewport({
 
   const selectWordAtCaret = () => {
     if (!snapshot) return;
-    void executeCommand<Selection>({
-      id: "editor.selectWordAt",
-      context: { windowId: "main", documentId: document.documentId },
-      arguments: {
-        expectedRevision: snapshot.revision,
-        byteOffset: snapshot.selections[0]?.activeByte ?? "0",
-      },
-    }).then((selected) => revealSelections([selected])).catch((error: unknown) => onStatus(
+    void enqueue(async () => {
+      const selected = await executeCommand<Selection>({
+        id: "editor.selectWordAt",
+        context: { windowId: "main", documentId: document.documentId },
+        arguments: {
+          expectedRevision: editRevisionRef.current ?? snapshot.revision,
+          byteOffset: snapshotRef.current?.selections[0]?.activeByte ?? "0",
+        },
+      });
+      await revealRef.current([selected]);
+    }).catch((error: unknown) => onStatus(
       error instanceof Error ? error.message : "Could not select word",
     ));
   };
@@ -2482,11 +2606,14 @@ export function EditorViewport({
           inputRef.current?.focus({ preventScroll: true });
           if (event.detail === 2 && !event.altKey && !event.shiftKey) {
             dragSelectionRef.current = null;
-            void executeCommand<Selection>({
-              id: "editor.selectWordAt",
-              context: { windowId: "main", documentId: document.documentId },
-              arguments: { expectedRevision: snapshot.revision, byteOffset: offset },
-            }).then((selected) => {
+            void enqueue(async () => {
+              const selected = await executeCommand<Selection>({
+                id: "editor.selectWordAt",
+                context: { windowId: "main", documentId: document.documentId },
+                arguments: {
+                  expectedRevision: editRevisionRef.current ?? snapshot.revision, byteOffset: currentByte(offset, snapshot),
+                },
+              });
               setSnapshot((current) => current
                 ? { ...current, selections: [selected], rectangularSelection: undefined }
                 : current);

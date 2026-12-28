@@ -2,13 +2,14 @@
 //! the list offered at the next start, and restoring or discarding one.
 
 use super::{
+    external_changes::{keep_source_bytes, KEPT_EXTENSION},
     indentation, remove_if_present, summary, ChangeTracker, DocumentId, DocumentManager,
     DocumentSummary, EditorError, EditorSession, RecoveryCandidate, Selection,
     SparseNavigationIndex, TextEncoding, DEFAULT_HISTORY_BUDGET,
 };
 use nulis_document::{Document, PieceTable, PieceTableSnapshot};
-use nulis_filesystem::{fingerprint, save_atomic, FileFingerprint};
-use nulis_large_file::{DiskAppendStore, FileSource};
+use nulis_filesystem::{fingerprint, save_atomic, FileFingerprint, StableSource};
+use nulis_large_file::DiskAppendStore;
 use nulis_syntax::LanguageId;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, VecDeque};
@@ -33,16 +34,9 @@ impl DocumentManager {
         if session.document.is_clean() {
             return Ok(());
         }
-        let original = session
-            .original_path
-            .as_ref()
-            .or(session.source_path.as_ref())
-            .ok_or_else(|| {
-                EditorError::Recovery("the document has no file to recover from".into())
-            })?;
         let additions = session
             .additions_path
-            .as_ref()
+            .clone()
             .ok_or_else(|| EditorError::Recovery("no persistent edit store".into()))?;
         let recovery_id = match &session.recovery_id {
             Some(id) => id.clone(),
@@ -60,21 +54,23 @@ impl DocumentManager {
             .table_mut()
             .sync_additions()
             .map_err(|error| EditorError::io(&error))?;
-        let source_fingerprint = fingerprint(original)
+        let (bytes_path, kept) = recovery_source(session)?;
+        let source_fingerprint = fingerprint(&bytes_path)
             .map_err(|error| EditorError::io(&error))?
             .ok_or_else(|| EditorError::Recovery("recovery source is missing".into()))?;
-        if session.source_fingerprint.as_ref() != Some(&source_fingerprint) {
-            return Err(EditorError::Recovery("the original file changed".into()));
-        }
         let record = EditorRecoveryRecord {
             format_version: RECOVERY_FORMAT_VERSION,
             recovery_id: recovery_id.clone(),
             name: session.name.clone(),
-            source_path: original.clone(),
+            source_path: session.source_path.clone().unwrap_or(bytes_path.clone()),
             document_path: session.source_path.clone(),
+            kept_source: kept.then(|| KeptSource {
+                path: bytes_path,
+                replaces: session.source_fingerprint.clone(),
+            }),
             untitled: session.original_path.is_some(),
             source_fingerprint,
-            additions_path: additions.clone(),
+            additions_path: additions,
             clean_revision: session
                 .document
                 .is_clean()
@@ -108,6 +104,25 @@ impl DocumentManager {
         Ok(())
     }
 
+    /// Checkpoints every document with unsaved edits, for when the system
+    /// ends the application without closing its window. One that cannot be
+    /// checkpointed does not stop the others.
+    pub fn checkpoint_unsaved(&self) {
+        let unsaved = self.sessions.lock().map_or_else(
+            |_| Vec::new(),
+            |sessions| {
+                sessions
+                    .iter()
+                    .filter(|(_, session)| !session.document.is_clean())
+                    .map(|(id, _)| id.clone())
+                    .collect()
+            },
+        );
+        for id in unsaved {
+            let _ = self.checkpoint_recovery(&id);
+        }
+    }
+
     /// Lists valid recovery checkpoints from previous sessions, including
     /// checkpoints whose original source changed.
     ///
@@ -132,7 +147,7 @@ impl DocumentManager {
                 continue;
             };
             if let Ok(record) = self.load_recovery_record(&id) {
-                let source_changed = fingerprint(&record.source_path).ok().flatten()
+                let source_changed = fingerprint(record.bytes_path()).ok().flatten()
                     != Some(record.source_fingerprint.clone());
                 candidates.push(RecoveryCandidate {
                     recovery_id: id,
@@ -158,17 +173,24 @@ impl DocumentManager {
     /// Returns an error for an invalid checkpoint, changed source, or missing append store.
     pub fn restore_recovery(&self, recovery_id: &str) -> Result<DocumentSummary, EditorError> {
         let record = self.load_recovery_record(recovery_id)?;
-        if fingerprint(&record.source_path).map_err(|error| EditorError::io(&error))?
+        let own = record.untitled || record.kept_source.is_some();
+        let bytes_path = record.bytes_path();
+        let source = if own {
+            StableSource::open_own(bytes_path)
+        } else {
+            StableSource::open(bytes_path, &self.session_root)
+        }
+        .map_err(|error| EditorError::io(&error))?;
+        if fingerprint(bytes_path).map_err(|error| EditorError::io(&error))?
             != Some(record.source_fingerprint.clone())
         {
             return Err(EditorError::Recovery("the original file changed".into()));
         }
-        let source =
-            FileSource::open(&record.source_path).map_err(|error| EditorError::io(&error))?;
+        let reader = source.reader().map_err(|error| EditorError::io(&error))?;
         let additions = DiskAppendStore::open(&record.additions_path)
             .map_err(|error| EditorError::io(&error))?;
         let table = PieceTable::from_snapshot(
-            std::sync::Arc::new(source),
+            std::sync::Arc::new(reader),
             Box::new(additions),
             &record.table,
         )?;
@@ -199,14 +221,17 @@ impl DocumentManager {
         let detected_indent = indentation::detect_document_unit(document.table(), record.encoding);
         let language_id_for_indent = language_id.clone();
         let capabilities = self.document_capabilities(&language_id);
+        let (kept_path, source_fingerprint) = match record.kept_source {
+            Some(kept) => (Some(kept.path), kept.replaces),
+            None => (None, Some(record.source_fingerprint)),
+        };
         let session = EditorSession {
             name: record.name,
             source_path: record.document_path,
-            source_fingerprint: if record.untitled {
-                None
-            } else {
-                Some(record.source_fingerprint)
-            },
+            source_fingerprint,
+            source,
+            file_diverged: kept_path.is_some(),
+            kept_path,
             original_path: record.untitled.then_some(record.source_path),
             additions_path: Some(record.additions_path),
             recovery_id: Some(recovery_id.to_owned()),
@@ -244,8 +269,8 @@ impl DocumentManager {
         let record = self.load_recovery_record(recovery_id)?;
         remove_if_present(&recovery_manifest_path(&self.session_root, recovery_id))?;
         remove_if_present(&record.additions_path)?;
-        if record.untitled {
-            remove_if_present(&record.source_path)?;
+        if record.untitled || record.kept_source.is_some() {
+            remove_if_present(record.bytes_path())?;
         }
         Ok(())
     }
@@ -267,7 +292,7 @@ impl DocumentManager {
                 "unsupported recovery manifest".into(),
             ));
         }
-        if record.untitled && record.document_path.is_some() {
+        if record.untitled && (record.document_path.is_some() || record.kept_source.is_some()) {
             return Err(EditorError::Recovery(
                 "invalid untitled recovery source".into(),
             ));
@@ -288,22 +313,26 @@ impl DocumentManager {
         if !additions.starts_with(&root) || !additions.is_file() {
             return Err(EditorError::Recovery("invalid recovery edit store".into()));
         }
-        if record.untitled {
-            let parent = record
-                .source_path
+        if record.untitled || record.kept_source.is_some() {
+            let bytes_path = record.bytes_path();
+            let expected = if record.untitled {
+                "base"
+            } else {
+                KEPT_EXTENSION
+            };
+            let parent = bytes_path
                 .parent()
                 .ok_or_else(|| EditorError::Recovery("invalid untitled source".into()))?
                 .canonicalize()
                 .map_err(|error| EditorError::io(&error))?;
             if parent != root
-                || record
-                    .source_path
+                || bytes_path
                     .extension()
-                    .is_none_or(|extension| extension != "base")
+                    .is_none_or(|extension| extension != expected)
             {
                 return Err(EditorError::Recovery("invalid untitled source".into()));
             }
-            match fs::symlink_metadata(&record.source_path) {
+            match fs::symlink_metadata(bytes_path) {
                 Ok(metadata) if metadata.is_file() => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 _ => return Err(EditorError::Recovery("invalid untitled source".into())),
@@ -322,7 +351,12 @@ struct EditorRecoveryRecord {
     source_path: PathBuf,
     document_path: Option<PathBuf>,
     untitled: bool,
+    /// Identity of the file holding the original bytes: `kept_source` when
+    /// there is one, else `source_path`.
     source_fingerprint: FileFingerprint,
+    /// Set once the document's file no longer holds the bytes it was opened with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kept_source: Option<KeptSource>,
     additions_path: PathBuf,
     clean_revision: Option<u64>,
     encoding: TextEncoding,
@@ -334,9 +368,47 @@ struct EditorRecoveryRecord {
     unsaved_changes: Option<Vec<(u64, u64)>>,
 }
 
+impl EditorRecoveryRecord {
+    /// The file the unedited parts of the text are read from.
+    fn bytes_path(&self) -> &Path {
+        self.kept_source
+            .as_ref()
+            .map_or(&self.source_path, |kept| &kept.path)
+    }
+}
+
+/// Nulis's own copy of a document's original bytes.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct KeptSource {
+    path: PathBuf,
+    /// The version on disk the next Save may replace; none when it was removed.
+    replaces: Option<FileFingerprint>,
+}
+
+/// Where a checkpoint finds the original bytes, and whether that is Nulis's
+/// own copy. A file that no longer holds them gets such a copy first.
+fn recovery_source(session: &mut EditorSession) -> Result<(PathBuf, bool), EditorError> {
+    if let Some(base) = &session.original_path {
+        return Ok((base.clone(), false));
+    }
+    let path = session
+        .source_path
+        .clone()
+        .ok_or_else(|| EditorError::Recovery("the document has no file to recover from".into()))?;
+    if session.kept_path.is_none() && !session.file_diverged {
+        let current = fingerprint(&path).map_err(|error| EditorError::io(&error))?;
+        if current.is_some() && current == session.source_fingerprint {
+            return Ok((path, false));
+        }
+    }
+    keep_source_bytes(session).map(|kept| (kept, true))
+}
+
 const RECOVERY_FORMAT_VERSION: u32 = 1;
 
-const MAX_RECOVERY_MANIFEST_BYTES: u64 = 2 * 1024 * 1024;
+/// Room for a few hundred thousand separate edits since the last save.
+const MAX_RECOVERY_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 
 const MAX_RECOVERY_CANDIDATES: usize = 128;
 
@@ -354,4 +426,89 @@ fn valid_recovery_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{DocumentId, DocumentManager};
+    use std::fs;
+
+    fn text(manager: &DocumentManager, id: &DocumentId) -> String {
+        let viewport = manager
+            .server_document(id)
+            .expect("document")
+            .map(|document| document.text);
+        viewport.unwrap_or_else(|| {
+            let len = manager.summary(id).expect("summary").byte_len;
+            manager
+                .set_selections(
+                    id,
+                    vec![super::Selection {
+                        anchor_byte: 0,
+                        active_byte: len,
+                    }],
+                )
+                .expect("select");
+            manager.selection_text(id).expect("text").text
+        })
+    }
+
+    #[test]
+    fn an_untitled_document_survives_a_second_crash() {
+        let root = tempfile::tempdir().expect("root");
+        let sessions = root.path().join("sessions");
+        let mut recovery_id = {
+            let manager = DocumentManager::new(sessions.clone());
+            let created = manager
+                .create_untitled("Untitled 1".into(), String::new())
+                .expect("new");
+            manager
+                .replace(&created.document_id, created.revision, 0, 0, "0")
+                .expect("edit");
+            manager.checkpoint_unsaved();
+            created.recovery_id.expect("id")
+        };
+        for next in ["1", "2"] {
+            let manager = DocumentManager::new(sessions.clone());
+            let restored = manager.restore_recovery(&recovery_id).expect("restore");
+            let end = restored.byte_len;
+            manager
+                .replace(&restored.document_id, restored.revision, end, end, next)
+                .expect("edit");
+            manager
+                .checkpoint_recovery(&restored.document_id)
+                .expect("checkpoint after a restore");
+            recovery_id = restored.recovery_id.expect("id");
+        }
+        let manager = DocumentManager::new(sessions);
+        let restored = manager.restore_recovery(&recovery_id).expect("restore");
+        assert_eq!(text(&manager, &restored.document_id), "012");
+    }
+
+    #[test]
+    fn a_long_unsaved_session_can_still_be_checkpointed() {
+        const KEYS: u64 = 60_000;
+        let root = tempfile::tempdir().expect("root");
+        let sessions = root.path().join("sessions");
+        let recovery_id = {
+            let manager = DocumentManager::new(sessions.clone());
+            let mut document = manager
+                .create_untitled("Untitled 1".into(), String::new())
+                .expect("new");
+            for _ in 0..KEYS {
+                document = manager
+                    .insert_text(&document.document_id, document.revision, "a", false)
+                    .expect("type");
+            }
+            manager
+                .checkpoint_recovery(&document.document_id)
+                .expect("checkpoint");
+            document.recovery_id.expect("id")
+        };
+        let manifest = super::recovery_manifest_path(&sessions, &recovery_id);
+        assert!(fs::metadata(manifest).expect("manifest").len() < 16 * 1024);
+        let manager = DocumentManager::new(sessions);
+        let restored = manager.restore_recovery(&recovery_id).expect("restore");
+        assert_eq!(restored.byte_len, KEYS);
+    }
 }

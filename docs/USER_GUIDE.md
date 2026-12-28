@@ -83,16 +83,18 @@ If you close a file, a tab, or the window while something is unsaved, Nulis asks
 
 #### How saving works
 
-Nulis never overwrites a file in place. It writes the new content to a temporary file in the same folder, flushes it to disk, checks its length, checks that the original was not changed by another program in the meantime, and only then replaces the original in one step. If anything fails, the original file is untouched.
+Nulis never overwrites a file in place. It writes the new content to a temporary file in the same folder, flushes it to disk, checks its length, checks that the original was not changed by another program in the meantime, and only then replaces the original in one step. If anything fails, the original file is untouched. When you opened the file through a symbolic link, the file it points to is saved and the link stays.
 
 ### Files changed by other programs
 
 Nulis notices when another program changes or removes a file you have open. It checks when its window comes back to the front and every few seconds while it is in front, without reading the file's content.
 
-- **Changed:** choose **Reload** to show the new version, or **Keep Mine** to keep the text in the editor. With unsaved edits, the button reads **Discard Edits and Reload**; keeping yours means the next Save replaces the other program's changes.
+- **Changed:** choose **Reload** to show the new version, or **Keep Mine** to keep the text in the editor. With unsaved edits, the button reads **Discard Edits and Reload**; keeping yours means the next Save replaces the other program's changes. The document then counts as unsaved, because the file no longer holds your text.
 - **Deleted or moved:** **Keep Open** keeps the text so you can save it again; **Close** closes it.
 
-Each change is asked about once. To reload at any time, choose **File ▸ Reload from Disk**, right-click the text and choose **Reload from Disk**, or use the command palette. If the document has unsaved edits, Nulis asks before discarding them. Reloading keeps the tab and caret position; undo history and line change markers start over.
+Each change is asked about once; a later change is asked about again. To keep your version safe, Nulis reads from a private copy made when the file is opened. The copy takes no extra space where the disk can share it (APFS on macOS, Btrfs and XFS on Linux). Elsewhere, files over 16 MiB are not copied: if another program overwrites one in place, Nulis says it no longer has your version and does not save a mixture.
+
+To reload at any time, choose **File ▸ Reload from Disk**, right-click the text and choose **Reload from Disk**, or use the command palette. If the document has unsaved edits, Nulis asks before discarding them. Reloading keeps the tab and caret position; undo history and line change markers start over.
 
 ### Sessions and recovery
 
@@ -101,6 +103,8 @@ Nulis runs as a single copy. Starting it again while it is open brings the exist
 When you quit, Nulis remembers the open files, the tabs and workspaces with their pane layout, the opened folder, the side bar, and the **Tree | Raw** choice you made for a property list or XML file. They are restored at the next start. A file that no longer exists is skipped, and the status bar says how many could not be restored.
 
 While you work, Nulis records unsaved edits of local and untitled documents shortly after you make them. If the application or the computer stops unexpectedly, the next start offers to **recover** each document that had unsaved work, including untitled ones. You can restore or discard each one. A recovered document counts as unsaved until you save it.
+
+**Quit Nulis** asks about unsaved documents first. Quitting from the Dock on macOS, logging out, or shutting down can end Nulis without that question; it then records the unsaved edits and offers to recover them at the next start.
 
 ### Where Nulis stores data
 
