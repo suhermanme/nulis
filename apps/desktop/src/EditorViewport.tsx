@@ -737,7 +737,8 @@ export function EditorViewport({
   // otherwise name a stale one and be refused, dropping the character.
   const editChainRef = useRef<Promise<unknown>>(Promise.resolve());
   const editRevisionRef = useRef<string | null>(null);
-  useEffect(() => { editRevisionRef.current = snapshot?.revision ?? null; }, [snapshot]);
+  // Set before the text is on screen: a key pressed while this was still null would be dropped.
+  useLayoutEffect(() => { editRevisionRef.current = snapshot?.revision ?? null; }, [snapshot]);
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
   const queueEdit = useCallback(
