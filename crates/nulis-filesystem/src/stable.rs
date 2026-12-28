@@ -36,7 +36,8 @@ pub struct StableSource {
 
 impl StableSource {
     /// Opens `path`, reading from a private copy kept in `directory` when one
-    /// can be made. The copy has no name and goes when it is closed. Callers
+    /// can be made. The copy goes when it is closed: it has no name, except on
+    /// Windows, which removes it by itself, even after a crash. Callers
     /// compare the file's fingerprint before and after, as for any open.
     ///
     /// # Errors
@@ -238,14 +239,19 @@ mod tests {
         fs::write(&path, "new").expect("rewrite in place");
         assert!(source.is_intact());
         assert_eq!(text(&source), "as opened");
+        // Windows shows the copy's name until it is closed.
+        let shown = usize::from(cfg!(windows));
+        assert_eq!(fs::read_dir(&session).expect("session").count(), shown);
+        let copy = session.join("document-1.kept");
+        assert!(source.write_copy(&copy).expect("copy"));
+        assert_eq!(fs::read_to_string(&copy).expect("copy"), "as opened");
+        drop(source);
+        fs::remove_file(&copy).expect("remove");
         assert_eq!(
             fs::read_dir(&session).expect("session").count(),
             0,
             "the private copy leaves no file behind"
         );
-        let copy = session.join("document-1.kept");
-        assert!(source.write_copy(&copy).expect("copy"));
-        assert_eq!(fs::read_to_string(&copy).expect("copy"), "as opened");
     }
 
     #[cfg(target_os = "macos")]
