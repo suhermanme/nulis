@@ -283,6 +283,163 @@ test("switches Markdown between editable text and a formatted safe preview", asy
   expect(screen.getByRole("textbox", { name: "notes.md editor" })).toBeInTheDocument();
 });
 
+const markdownFile: DocumentSummary = {
+  documentId: "document-1", name: "notes.md", byteLen: "12", revision: "0", encoding: "utf8",
+  sourcePath: "/tmp/notes.md", capabilities: { preview: "markdown" },
+};
+const quiet = { onDocumentChange: () => undefined, onStatus: () => undefined };
+
+test("a Markdown file opens formatted; a new or very long document, or one last shown as text, opens as text", async () => {
+  useTwoLineViewport();
+  const onMarkdownMode = vi.fn();
+  const pressed = async () => (await screen.findByRole("button", { name: "View" })).getAttribute("aria-pressed");
+  render(<EditorViewport document={markdownFile} {...quiet} onMarkdownMode={onMarkdownMode} />);
+  expect(await screen.findByRole("heading", { name: "Preview" })).toBeInTheDocument();
+  expect(await pressed()).toBe("true");
+  expect(onMarkdownMode).toHaveBeenLastCalledWith("view");
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  expect(onMarkdownMode).toHaveBeenLastCalledWith("edit");
+  cleanup();
+
+  render(<EditorViewport document={markdownFile} {...quiet} initialMarkdownMode="edit" />);
+  expect(await pressed()).toBe("false");
+  cleanup();
+  render(<EditorViewport document={{ ...markdownFile, sourcePath: undefined }} {...quiet} />);
+  expect(await pressed()).toBe("false");
+  cleanup();
+  render(<EditorViewport document={{ ...markdownFile, byteLen: String(1024 * 1024 + 1) }} {...quiet} />);
+  expect(await pressed()).toBe("false");
+});
+
+test("saving a new Markdown document does not switch it to the preview", async () => {
+  useTwoLineViewport();
+  const { rerender } = render(<EditorViewport document={{ ...markdownFile, sourcePath: undefined }} {...quiet} />);
+  await screen.findByRole("textbox");
+  rerender(<EditorViewport document={markdownFile} {...quiet} />);
+  expect(screen.getByRole("button", { name: "Edit" })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a search or a place to show switches a formatted Markdown file to its text", async () => {
+  useTwoLineViewport();
+  const search: SearchRequest = { id: 1, action: "next", query: "two", replacement: "", regex: false, caseSensitive: true };
+  const { rerender } = render(<EditorViewport document={markdownFile} {...quiet} />);
+  await screen.findByRole("heading", { name: "Preview" });
+  vi.mocked(executeCommand).mockResolvedValueOnce({ selection: { anchorByte: "4", activeByte: "7" }, wrapped: false });
+  rerender(<EditorViewport document={markdownFile} {...quiet} searchRequest={search} />);
+  expect(await screen.findByRole("textbox")).toBeInTheDocument();
+  expect(await screen.findByText("two")).toHaveClass("selection");
+  cleanup();
+
+  vi.mocked(getViewportAt).mockResolvedValueOnce(await getViewport({} as never));
+  render(<EditorViewport document={markdownFile} {...quiet} revealOffset="4" />);
+  expect(await screen.findByRole("textbox")).toBeInTheDocument();
+});
+
+describe("Freeze First Line", () => {
+  const syntax = (languageId: string) => ({ languageId, parsedBytes: 0, highlights: [], folds: [], symbols: [],
+    bracketPairs: [], truncated: false, timedOut: false });
+  /** Rows "r1", "r2", …, three bytes each. `from` is the first row's number. */
+  const rows = (from: number, count: number, languageId = "csv", more = false): ViewportSnapshot => ({
+    documentId: "document-1", revision: "0", documentByteLen: "30000", encoding: "utf8",
+    lines: Array.from({ length: count }, (_, index) => ({
+      line: String(from + index), startByte: String((from + index - 1) * 3), endByte: String((from + index) * 3),
+      text: `r${from + index}`, sourceByteWidths: [1, 1], continuation: false, truncated: false,
+    })),
+    selections: [{ anchorByte: "0", activeByte: "0" }], bookmarks: [], syntax: syntax(languageId),
+    ...(more ? { next: { byteOffset: String((from + count - 1) * 3), line: String(from + count), lineContinuation: false } } : {}),
+  });
+  const table: DocumentSummary = { documentId: "document-1", name: "t.csv", byteLen: "30000", revision: "0", encoding: "utf8" };
+  const frozen = () => document.querySelector(".frozen-line");
+  const scrolled = () => document.querySelector(".virtual-lines")!;
+  afterEach(() => { useTwoLineViewport(); vi.mocked(getViewportAt).mockReset(); });
+
+  test("takes the first line out of the scrolling lines and gives it back", async () => {
+    vi.mocked(getViewport).mockResolvedValue(rows(1, 5));
+    const onToggle = vi.fn();
+    const { rerender } = render(<EditorViewport document={table} {...quiet} onToggleFreezeFirstLine={onToggle} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Freeze first line" }));
+    expect(onToggle).toHaveBeenCalledOnce();
+    expect(frozen()).toBeNull();
+    rerender(<EditorViewport document={table} {...quiet} freezeFirstLine onToggleFreezeFirstLine={onToggle} />);
+    expect(screen.getByRole("button", { name: "Freeze first line" })).toHaveAttribute("aria-pressed", "true");
+    expect(frozen()).toHaveTextContent("r1");
+    expect(scrolled()).not.toHaveTextContent("r1");
+    expect(scrolled()).toHaveTextContent("r2");
+    rerender(<EditorViewport document={table} {...quiet} onToggleFreezeFirstLine={onToggle} />);
+    expect(frozen()).toBeNull();
+    expect(scrolled()).toHaveTextContent("r1");
+  });
+
+  test("applies to delimited text only, and leaves a first line cut into pieces alone", async () => {
+    vi.mocked(getViewport).mockResolvedValue(rows(1, 5, "python"));
+    render(<EditorViewport document={table} {...quiet} freezeFirstLine onToggleFreezeFirstLine={() => undefined} />);
+    await screen.findByText("r2");
+    expect(frozen()).toBeNull();
+    expect(screen.queryByRole("button", { name: "Freeze first line" })).toBeNull();
+    cleanup();
+    const long = rows(1, 5);
+    long.lines[1] = { ...long.lines[1]!, line: "1", continuation: true };
+    vi.mocked(getViewport).mockResolvedValue(long);
+    render(<EditorViewport document={table} {...quiet} freezeFirstLine />);
+    await screen.findByText("r3");
+    expect(frozen()).toBeNull();
+  });
+
+  test("keeps the line, and lets it be clicked, once the loaded text no longer holds it", async () => {
+    vi.mocked(getViewport).mockResolvedValue(rows(1, 5, "csv", true));
+    vi.mocked(getViewportAt).mockResolvedValue(rows(500, 5));
+    render(<EditorViewport document={table} {...quiet} freezeFirstLine revealOffset="1500" />);
+    await screen.findByText("r500");
+    await waitFor(() => expect(frozen()).toHaveTextContent("r1"));
+    expect(scrolled()).toHaveTextContent("r500");
+    const row = frozen()!.querySelector(".editor-line")!;
+    fireEvent.pointerDown(row, { button: 0, buttons: 1, pointerId: 1, clientX: 0 });
+    expect(row).toHaveClass("current");
+    expect(scrolled()).toHaveTextContent("r500");
+  });
+
+  test("fetches the line again when an edit elsewhere may have changed it", async () => {
+    vi.mocked(getViewport).mockResolvedValue(rows(1, 5, "csv", true));
+    vi.mocked(getViewportAt).mockResolvedValue({ ...rows(500, 5), revision: "1" });
+    const changed = { ...rows(1, 5, "csv", true), revision: "1" };
+    changed.lines[0] = { ...changed.lines[0]!, text: "h1" };
+    const { rerender } = render(<EditorViewport document={table} {...quiet} freezeFirstLine />);
+    await screen.findByText("r1");
+    vi.mocked(getViewport).mockResolvedValue(changed);
+    rerender(<EditorViewport document={{ ...table, revision: "1" }} {...quiet} freezeFirstLine revealOffset="1500" />);
+    await waitFor(() => expect(frozen()).toHaveTextContent("h1"));
+    expect(scrolled()).toHaveTextContent("r500");
+  });
+
+  test("a drag up from the rows scrolls instead of jumping to the frozen line", async () => {
+    vi.mocked(getViewport).mockResolvedValue(rows(1, 60));
+    render(<EditorViewport document={table} {...quiet} freezeFirstLine />);
+    await screen.findByText("r2");
+    const surface = document.querySelector<HTMLElement>(".editor-surface")!;
+    surface.getBoundingClientRect = () => ({ top: 0, bottom: 400, left: 0, right: 400, width: 400, height: 400 }) as DOMRect;
+    surface.scrollTop = 220;
+    fireEvent.scroll(surface);
+    const row = (await screen.findByText("r15")).closest(".editor-line")!;
+    fireEvent.pointerDown(row, { button: 0, buttons: 1, pointerId: 1, clientX: 0 });
+    fireEvent.pointerMove(frozen()!.querySelector(".editor-line")!, { buttons: 1, pointerId: 1, clientX: 0, clientY: 5 });
+    expect(frozen()!.querySelector(".selection")).toBeNull();
+    expect(surface.scrollTop).toBe(198);
+    fireEvent.pointerUp(window, { pointerId: 1 });
+  });
+
+  test("keeps the caret's row clear of the frozen line", async () => {
+    vi.mocked(getViewport).mockResolvedValue(rows(1, 60));
+    render(<EditorViewport document={table} {...quiet} freezeFirstLine />);
+    const editor = await screen.findByRole("textbox");
+    const surface = document.querySelector<HTMLElement>(".editor-surface")!;
+    Object.defineProperty(surface, "clientHeight", { configurable: true, value: 220 });
+    // Row 21 is the 20th below the frozen line: its bottom, 440, lands on the view's own.
+    vi.mocked(executeCommand).mockResolvedValueOnce([{ anchorByte: "60", activeByte: "60" }]);
+    fireEvent.keyDown(editor, { key: "ArrowDown" });
+    await waitFor(() => expect(surface.scrollTop).toBe(20 * 22 - 220 + 22));
+  });
+});
+
 test("a Markdown file whose preview is switched off has no Edit/View switch", async () => {
   vi.mocked(getViewport).mockResolvedValueOnce({
     documentId: "document-1", revision: "0", documentByteLen: "9", encoding: "utf8",

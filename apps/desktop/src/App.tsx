@@ -117,6 +117,8 @@ import {
   stepZoom,
   type ViewOptions,
 } from "./preferences";
+import type { MarkdownMode } from "./useMarkdownPreview";
+import { isDelimitedLanguage } from "./viewportText";
 import { exportWindowTheme } from "./windowTheme";
 
 const NATIVE_MENU_EVENT = "nulis://menu-command";
@@ -133,6 +135,7 @@ const TOOLBAR_CAPTIONS: Record<string, string> = {
   "workbench.splitRight": "Split Right", "workbench.splitDown": "Split Down", "workbench.toggleEditorMode": "Hex",
   "workbench.closeTab": "Close Tab", "workbench.closeFile": "Close", "workbench.openSettings": "Settings", "app.about": "About", "workbench.openHelp": "Help", "editor.toggleReadOnly": "Read Only",
   "view.toggleLineChangeIndicators": "Changes", "view.toggleWordWrap": "Wrap", "view.toggleWhitespace": "Whitespace",
+  "view.toggleFreezeFirstLine": "Freeze",
   "view.zoomIn": "Zoom In", "view.zoomOut": "Zoom Out", "view.toggleAlwaysOnTop": "On Top",
   "file.saveAll": "Save All", "file.closeAll": "Close All", "file.openRecent": "Recent", "file.rename": "Rename",
   "file.revealInPlaces": "Show", "tools.validate": "Validate", "tools.beautify": "Beautify",
@@ -254,6 +257,8 @@ export function App() {
   const [pageSetupOpen, setPageSetupOpen] = useState(false);
   /** The document whose Markdown preview is showing in the active pane. */
   const [markdownViewing, setMarkdownViewing] = useState<string | null>(null);
+  // Edit or View of each pane's document: an editor is rebuilt when its tab or split changes.
+  const markdownModes = useRef(new Map<string, MarkdownMode>());
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
   const activeTabIdRef = useRef(activeTabId);
@@ -1138,7 +1143,7 @@ export function App() {
     setViewOptions(next);
     setStatus(message(next));
   };
-  const toggleView = (key: "wordWrap" | "showWhitespace" | "showLineEndings" | "lineNumbers" | "columnMarker", name: string) => {
+  const toggleView = (key: "wordWrap" | "showWhitespace" | "showLineEndings" | "lineNumbers" | "columnMarker" | "freezeFirstLine", name: string) => {
     changeViewOptions((current) => ({ [key]: !current[key] }), (next) => `${name} ${next[key] ? "on" : "off"}`);
   };
   const zoom = (direction: -1 | 0 | 1) => {
@@ -1385,6 +1390,13 @@ export function App() {
     "view.toggleLineEndings": () => toggleView("showLineEndings", "Show line endings"),
     "view.toggleLineNumbers": () => toggleView("lineNumbers", "Line numbers"),
     "view.toggleColumnMarker": () => toggleView("columnMarker", `Column marker at ${viewOptions.markerColumn}`),
+    "view.toggleFreezeFirstLine": () => {
+      if (!isDelimitedLanguage(activeDocument?.languageId)) {
+        setStatus("Freeze First Line works in CSV and TSV documents; use View As to choose one");
+        return;
+      }
+      toggleView("freezeFirstLine", "Freeze first line");
+    },
     "view.zoomIn": () => zoom(1),
     "view.zoomOut": () => zoom(-1),
     "view.zoomReset": () => zoom(0),
@@ -1730,6 +1742,8 @@ export function App() {
     { label: "Line Numbers", checked: viewOptions.lineNumbers, onSelect: () => runById("view.toggleLineNumbers") },
     { label: `Column Marker at ${viewOptions.markerColumn}`, checked: viewOptions.columnMarker,
       onSelect: () => runById("view.toggleColumnMarker") },
+    { label: "Freeze First Line", checked: viewOptions.freezeFirstLine, disabled: !isDelimitedLanguage(activeDocument?.languageId),
+      onSelect: () => runById("view.toggleFreezeFirstLine") },
     { kind: "separator" },
     { label: "Zoom In", shortcut: shortcutLabel("Primary+="), onSelect: () => runById("view.zoomIn") },
     { label: "Zoom Out", shortcut: shortcutLabel("Primary+-"), onSelect: () => runById("view.zoomOut") },
@@ -1830,12 +1844,15 @@ export function App() {
           wordWrap={viewOptions.wordWrap} onToggleWordWrap={() => runById("view.toggleWordWrap")}
           showWhitespace={viewOptions.showWhitespace} showLineEndings={viewOptions.showLineEndings}
           showLineNumbers={viewOptions.lineNumbers}
+          freezeFirstLine={viewOptions.freezeFirstLine} onToggleFreezeFirstLine={() => runById("view.toggleFreezeFirstLine")}
           columnMarker={viewOptions.columnMarker ? viewOptions.markerColumn : undefined}
           showLineChanges={lineChangeOverrides[document.documentId] ?? lineChangeDefault}
           onToggleLineChanges={() => setLineChangeOverrides((current) => ({
             ...current, [document.documentId]: !(current[document.documentId] ?? lineChangeDefault),
           }))}
           onCaret={active ? (position) => setCaret(position ? { ...position, documentId: document.documentId } : null) : undefined}
+          initialMarkdownMode={markdownModes.current.get(`${pane.id}:${document.documentId}`)}
+          onMarkdownMode={(mode) => markdownModes.current.set(`${pane.id}:${document.documentId}`, mode)}
           onMarkdownView={active ? (viewing) => setMarkdownViewing(viewing ? document.documentId : null) : undefined}
           onToggleReadOnly={() => void toggleReadOnly(document.documentId)}
           onToggleHexMode={() => toggleViewMode(document)}

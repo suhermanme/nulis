@@ -23,6 +23,7 @@ const PATHS = {
   replace: <><path d="M4 8h10.5a4 4 0 0 1 4 4" /><path d="M7 5L4 8l3 3" /><path d="M20 16H9.5a4 4 0 0 1-4-4" /><path d="M17 19l3-3-3-3" /></>,
   highlight: <><path d="M9 14.5l6.8-9.2 3.4 2.5-6.8 9.2z" /><path d="M9 14.5l-1.2 4 4.6-1.5" /><path d="M4 20.5h16" /></>,
   goTo: <><path d="M4 6h9M4 12h6M4 18h9" /><path d="M14 12h6.5M17.5 9l3 3-3 3" /></>,
+  freezeRow: <><rect x="3.5" y="4.5" width="17" height="15" rx="1.5" /><path d="M3.5 9.5h17" strokeWidth="2.6" /><path d="M12 12.5v4M10.2 15l1.8 1.8 1.8-1.8" /></>,
   lineChanges: <><path d="M6 4v5M6 12v3.5M6 18.5v1.5" /><path d="M10.5 6.5H20M10.5 13.5H17M10.5 19H20" /></>,
   map: <><rect x="3.5" y="4" width="17" height="16" rx="1.5" /><path d="M15 4v16" /><path d="M6.5 8h5.5M6.5 11.5h4M6.5 15h5.5M17 8h1.5M17 11h1.5" /></>,
   preview: <><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><circle cx="12" cy="12" r="2.8" /></>,

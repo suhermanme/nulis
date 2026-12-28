@@ -345,8 +345,20 @@ The **View** menu changes how every editor shows text. Nulis remembers these cho
 | Show Line Endings | Labels the end of each line with **LF**, **CRLF**, or **CR**. |
 | Line Numbers | Shows or hides line numbers. Bookmarks, folding arrows, and change markers stay in a narrow gutter. |
 | Column Marker at 80 | Draws a thin vertical line after column 80. |
+| Freeze First Line | Keeps the first line of a CSV or TSV document in place while the rest scrolls: see [Freezing the header line](#freezing-the-header-line). |
 | Zoom In / Zoom Out / Reset Zoom (**Ctrl/⌘ =**, **Ctrl/⌘ -**, **Ctrl/⌘ 0**) | Makes the editor text larger or smaller, from 50% to 300%. The font size in Settings stays the same. |
 | Always on Top | Keeps the Nulis window above other windows until you turn it off. It is not remembered after Nulis closes. |
+
+### Freezing the header line
+
+In a CSV or TSV document, the **Freeze first line** button in the editor toolbar keeps line 1 at the top while the other lines scroll under it, like a frozen top row in a spreadsheet. Click it again, or use **View ▸ Freeze First Line**, to let the line scroll with the rest.
+
+- A frozen line is tinted in the theme's accent color, with a line under it and a highlighted line number.
+- It moves sideways with the columns, so each heading stays above its own column.
+- The choice is remembered and applies to every CSV and TSV document. Other documents are not affected.
+- The frozen line is ordinary text: you can click, select and edit it. After an edit to it from far down a long file, the view returns to the top.
+- For delimited text in another kind of file, such as `.txt`, first choose **CSV** under **View As**.
+- Only the first line is frozen, even when a quoted heading continues on the next one. A first line too long to load in one piece is not frozen.
 
 ## Search
 
@@ -526,7 +538,9 @@ Problems appear as a coloured dot in the gutter and a wavy underline under the t
 
 ### Markdown preview
 
-A Markdown document has an **Edit / View** switch at the left of the editor toolbar. **View** shows the formatted document, including tables, task lists, and other GitHub-style syntax, and images stored beside the file. Raw HTML inside Markdown is not rendered.
+A Markdown file opens in **View**, already formatted. Use the **Edit / View** switch at the left of the editor toolbar to change its text. A new document, or one over 1 MiB, opens in **Edit**. Each pane keeps its choice until Nulis closes. Find, a search result, and commands that change text switch to **Edit** by themselves.
+
+**View** shows the formatted document, including tables, task lists, and other GitHub-style syntax, and images stored beside the file. Raw HTML inside Markdown is not rendered.
 
 **Images from the web.** An image the document links from a web server, such as `![chart](https://example.com/chart.png)`, is not fetched straight away: fetching it tells that server your address and when you opened the file, which is how tracking pixels work. Instead the preview shows a placeholder naming the server, with a **Load remote images** button. Pressing it loads every web image of that document, in every pane that shows it, until the document is closed. Images stored beside the file always show. Images over plain `http://` are never loaded, because the request and the image travel unencrypted.
 

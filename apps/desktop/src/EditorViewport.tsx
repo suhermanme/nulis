@@ -15,7 +15,7 @@ import {
 } from "react";
 import { CompletionPopup, completionOptionId } from "./CompletionPopup";
 import { useSuggestions } from "./useSuggestions";
-import { useMarkdownPreview } from "./useMarkdownPreview";
+import { type MarkdownMode, useMarkdownPreview } from "./useMarkdownPreview";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import type {
   CaretPosition,
@@ -63,7 +63,7 @@ import {
 } from "./ipc";
 import { MarkdownPreview } from "./MarkdownPreview";
 import {
-  byteOffsetForClientX, byteOffsetForUtf16, lineHighlights, renderLineText, scalarColumnForByte, scalarColumnForClientX,
+  byteOffsetForClientX, byteOffsetForUtf16, freezableLine, isDelimitedLanguage, lineHighlights, renderLineText, scalarColumnForByte, scalarColumnForClientX,
   utf16IndexAtPoint, utf16IndexForByte, utf16IndexForScalarColumn, viewportContainsByte,
 } from "./viewportText";
 import {
@@ -203,6 +203,8 @@ interface DragSelection {
   selections: Selection[];
   targetIndex: number;
   rectangularSelection?: RectangularSelection;
+  /** The press was on the frozen first line. */
+  fromFrozenLine?: boolean;
   move?: {
     startByte: string;
     endByte: string;
@@ -232,6 +234,10 @@ interface EditorViewportProps {
   searchRequest?: SearchRequest;
   /** Reports the caret position whenever it changes; `null` when it is unknown. */
   onCaret?(position: CaretPosition | null): void;
+  /** The Edit or View this view had before it was rebuilt. */
+  initialMarkdownMode?: MarkdownMode;
+  /** Reports Edit or View whenever it is chosen. */
+  onMarkdownMode?(mode: MarkdownMode): void;
   /** Reports whether the formatted Markdown preview is showing, so Print can print it. */
   onMarkdownView?(viewing: boolean): void;
   /** Switches the document between Edit and Read-Only mode. */
@@ -261,6 +267,9 @@ interface EditorViewportProps {
   /** Marks each line's ending (LF, CRLF, or CR). */
   showLineEndings?: boolean;
   showLineNumbers?: boolean;
+  /** Keeps the first line of a CSV or TSV document in place while the rest scrolls. */
+  freezeFirstLine?: boolean;
+  onToggleFreezeFirstLine?(): void;
   /** Draws a vertical guide after this column. */
   columnMarker?: number;
   /** Called with the text of every copy and cut, for the clipboard history. */
@@ -293,6 +302,8 @@ export function EditorViewport({
   onToggleLineChanges,
   searchRequest,
   onCaret,
+  initialMarkdownMode,
+  onMarkdownMode,
   onMarkdownView,
   onToggleReadOnly,
   onToggleHexMode,
@@ -309,6 +320,8 @@ export function EditorViewport({
   showWhitespace = false,
   showLineEndings = false,
   showLineNumbers = true,
+  freezeFirstLine = false,
+  onToggleFreezeFirstLine,
   columnMarker,
   onClipboardText,
   insertRequest,
@@ -373,6 +386,22 @@ export function EditorViewport({
   const restoredScrollTopRef = useRef<number | null>(null);
   const lastScrollTopRef = useRef(0);
   const displayedLinesRef = useRef<Array<{ line: ViewportSnapshot["lines"][number]; lineIndex: number }>>([]);
+  // The frozen first line. It leaves the scrolling lines, so their positions
+  // count from the line after it. Once the window has slid past the start the
+  // line comes from the last window that held it (see the effect below).
+  const firstLineViewRef = useRef<ViewportSnapshot | null>(null);
+  const [, setFirstLineLoads] = useState(0);
+  const frozenElementRef = useRef<HTMLDivElement>(null);
+  if (snapshot?.lines[0]?.startByte === "0") firstLineViewRef.current = snapshot;
+  const canFreeze = isDelimitedLanguage(snapshot?.syntax?.languageId);
+  const frozenView = freezeFirstLine && canFreeze && firstLineViewRef.current?.documentId === snapshot?.documentId
+    ? firstLineViewRef.current : null;
+  const frozenLine = freezableLine(frozenView);
+  const frozenLineRef = useRef(frozenLine);
+  frozenLineRef.current = frozenLine;
+  /** How much of the view's top the frozen line covers. */
+  const frozenHeight = useCallback(() => frozenLineRef.current
+    ? wordWrap ? frozenElementRef.current?.offsetHeight ?? rowHeight : rowHeight : 0, [rowHeight, wordWrap]);
   const mapNavigationGenerationRef = useRef(0);
   const loadGenerationRef = useRef(0);
 
@@ -460,8 +489,31 @@ export function EditorViewport({
   const { markdownMode, setMarkdownMode, markdownPreview, isMarkdownView, currentPreview, previewError } =
     useMarkdownPreview({
       documentId: document.documentId, revision: document.revision,
-      previewKind: document.capabilities?.preview, onMarkdownView,
+      previewKind: document.capabilities?.preview, sourcePath: document.sourcePath, byteLen: document.byteLen,
+      initialMode: initialMarkdownMode, onMode: onMarkdownMode, onMarkdownView,
     });
+
+  // A place to show, a search, or an edit needs the text itself.
+  useEffect(() => {
+    if (revealOffset !== undefined) setMarkdownMode("edit");
+  }, [revealOffset, setMarkdownMode]);
+
+  // An edit elsewhere can change the first line while the window is past it.
+  useEffect(() => {
+    if (!freezeFirstLine || !canFreeze || !snapshot || snapshot.lines[0]?.startByte === "0") return;
+    const held = firstLineViewRef.current;
+    if (held?.documentId === snapshot.documentId && held.revision === snapshot.revision
+      && held.syntax?.languageId === snapshot.syntax?.languageId) return;
+    let cancelled = false;
+    void getViewport({
+      documentId: snapshot.documentId, startByte: "0", startLine: "1", lineContinuation: false, maxBytes: VIEWPORT_BYTES,
+    }).then((view) => {
+      if (cancelled) return;
+      firstLineViewRef.current = view;
+      setFirstLineLoads((count) => count + 1);
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [canFreeze, freezeFirstLine, snapshot]);
 
   useEffect(() => {
     if (!showDocumentMap) return;
@@ -533,8 +585,11 @@ export function EditorViewport({
     if (targetIndex < 0) return;
     const targetLine = current.lines[targetIndex];
     if (!targetLine) return;
+    // The frozen line is always on screen, and the lines below it count from the next one.
+    const frozen = frozenLineRef.current !== null && current.lines[0]?.startByte === "0" ? 1 : 0;
+    if (targetIndex < frozen) return;
     let displayedIndex = 0;
-    for (let index = 0; index < targetIndex; index += 1) {
+    for (let index = frozen; index < targetIndex; index += 1) {
       const line = current.lines[index];
       if (!line) continue;
       const lineNumber = BigInt(line.line);
@@ -552,8 +607,8 @@ export function EditorViewport({
         const rowTop = row.offsetTop;
         const rowBottom = rowTop + row.offsetHeight;
         if (rowTop < surface.scrollTop) surface.scrollTop = rowTop;
-        else if (rowBottom > surface.scrollTop + surface.clientHeight) {
-          surface.scrollTop = rowBottom - surface.clientHeight;
+        else if (rowBottom > surface.scrollTop + surface.clientHeight - frozenHeight()) {
+          surface.scrollTop = rowBottom - surface.clientHeight + frozenHeight();
         }
         setScrollTop(surface.scrollTop);
       });
@@ -563,12 +618,12 @@ export function EditorViewport({
     const rowBottom = rowTop + rowHeight;
     let nextScrollTop = surface.scrollTop;
     if (rowTop < surface.scrollTop) nextScrollTop = rowTop;
-    else if (rowBottom > surface.scrollTop + surface.clientHeight) {
-      nextScrollTop = rowBottom - surface.clientHeight;
+    else if (rowBottom > surface.scrollTop + surface.clientHeight - frozenHeight()) {
+      nextScrollTop = rowBottom - surface.clientHeight + frozenHeight();
     }
     if (nextScrollTop !== surface.scrollTop) surface.scrollTop = nextScrollTop;
     setScrollTop(nextScrollTop);
-  }, [collapsedFolds, rowHeight, wordWrap]);
+  }, [collapsedFolds, frozenHeight, rowHeight, wordWrap]);
 
   const refresh = useCallback(async () => {
     const refreshed = await load(currentCursor, false);
@@ -600,7 +655,7 @@ export function EditorViewport({
     const shown = displayedLinesRef.current;
     if (!surface || shown.length === 0) return null;
     if (wordWrap) {
-      for (const row of surface.querySelectorAll<HTMLElement>("[data-line-start]")) {
+      for (const row of surface.querySelectorAll<HTMLElement>(".virtual-lines [data-line-start]")) {
         if (row.offsetTop + row.offsetHeight <= surface.scrollTop) continue;
         const index = shown.findIndex(({ line }) => line.startByte === row.dataset.lineStart);
         if (index < 0) return null;
@@ -871,8 +926,9 @@ export function EditorViewport({
     if (!insertRequest || insertRequest.id === handledInsert.current) return;
     handledInsert.current = insertRequest.id;
     pendingInsert.current = insertRequest.text;
+    setMarkdownMode("edit");
     setInsertTick((tick) => tick + 1);
-  }, [insertRequest]);
+  }, [insertRequest, setMarkdownMode]);
   useEffect(() => {
     const text = pendingInsert.current;
     if (text === null || !snapshot) return;
@@ -933,7 +989,9 @@ export function EditorViewport({
   const revealSelections = useCallback(
     async (selections: Selection[]) => {
       const active = BigInt(selections[0]?.activeByte ?? "0");
-      const caretIsVisible = snapshot ? viewportContainsByte(snapshot, active) : false;
+      const frozen = frozenLineRef.current;
+      const caretIsVisible = snapshot ? viewportContainsByte(snapshot, active)
+        || (frozen !== null && viewportContainsByte({ ...snapshot, lines: [frozen] }, active)) : false;
       if (caretIsVisible) {
         setSnapshot((current) => current ? { ...current, selections } : current);
         if (snapshot) scrollCaretIntoView(active, snapshot);
@@ -1054,6 +1112,8 @@ export function EditorViewport({
       const surfaceBounds = surface.getBoundingClientRect();
       if (y < surfaceBounds.top || y > surfaceBounds.bottom) return null;
       const row = surface.ownerDocument.elementFromPoint(x, y)?.closest<HTMLElement>(".editor-line");
+      // Rows between the frozen line and the next one may be scrolled away: the core knows which is next.
+      if (caret?.closest(".frozen-line") || row?.closest(".frozen-line")) return null;
       const target = row && surface.contains(row)
         ? snapshot.lines.find((line) => line.startByte === row.dataset.lineStart) : undefined;
       const targetCode = row?.querySelector("code");
@@ -1388,8 +1448,9 @@ export function EditorViewport({
     if (!editorAction || editorAction.id === handledEditorAction.current) return;
     handledEditorAction.current = editorAction.id;
     pendingEditorAction.current = editorAction.action;
+    setMarkdownMode("edit");
     setEditorActionTick((tick) => tick + 1);
-  }, [editorAction]);
+  }, [editorAction, setMarkdownMode]);
   useEffect(() => {
     const action = pendingEditorAction.current;
     if (!action || !snapshot) return;
@@ -1658,8 +1719,9 @@ export function EditorViewport({
     if (searchRequest.highlight !== undefined) setHighlightMatches(searchRequest.highlight);
     pendingWithin.current = searchRequest.within;
     pendingSearch.current = searchRequest.action;
+    setMarkdownMode("edit");
     setSearchTick((tick) => tick + 1);
-  }, [searchRequest]);
+  }, [searchRequest, setMarkdownMode]);
   useEffect(() => {
     const action = pendingSearch.current;
     if (!action || !snapshot) return;
@@ -1674,7 +1736,7 @@ export function EditorViewport({
   const scrollPage = (direction: SlideDirection) => {
     const surface = surfaceRef.current;
     if (!surface) return;
-    const step = Math.max(rowHeight, surface.clientHeight - rowHeight);
+    const step = Math.max(rowHeight, surface.clientHeight - rowHeight - frozenHeight());
     surface.scrollTop = Math.max(0, surface.scrollTop + (direction === "next" ? step : -step));
     setScrollTop(surface.scrollTop);
     maybeSlide(direction);
@@ -2100,7 +2162,7 @@ export function EditorViewport({
   const activeFolds = syntax.folds.filter((fold) => collapsedFolds.includes(fold.startByte));
   const displayedLines = snapshot.lines
     .map((line, lineIndex) => ({ line, lineIndex }))
-    .filter(({ line }) => !activeFolds.some((fold) => {
+    .filter(({ line }) => !(frozenLine && line.startByte === "0") && !activeFolds.some((fold) => {
       const lineNumber = BigInt(line.line);
       return lineNumber > BigInt(fold.startLine) && lineNumber <= BigInt(fold.endLine);
     }));
@@ -2208,7 +2270,8 @@ export function EditorViewport({
       ? [open, close]
       : [];
   });
-  const caretLine = snapshot.lines.find((line) => {
+  const slidPastFrozenLine = frozenLine !== null && snapshot.lines[0]?.startByte !== "0";
+  const caretLine = [...(slidPastFrozenLine ? [frozenLine] : []), ...snapshot.lines].find((line) => {
     const start = BigInt(line.startByte);
     const textEnd = start + BigInt(
       line.sourceByteWidths.reduce((total, width) => total + width, 0),
@@ -2258,11 +2321,10 @@ export function EditorViewport({
 
   const pointerOffset = (
     event: ReactPointerEvent<HTMLDivElement>,
-    lineIndex: number,
+    line: ViewportSnapshot["lines"][number],
   ): string => {
-    const line = snapshot.lines[lineIndex];
     const code = event.currentTarget.querySelector("code");
-    if (!line || !code) return line?.startByte ?? "0";
+    if (!code) return line.startByte;
     // A wrapped line spans several rows, so the row under the pointer matters too.
     const wrappedIndex = wordWrap
       ? utf16IndexAtPoint(line.text.length, event.clientX, event.clientY, code)
@@ -2271,6 +2333,347 @@ export function EditorViewport({
       ? byteOffsetForClientX(line.text, line.sourceByteWidths, event.clientX, code)
       : byteOffsetForUtf16(line.text, line.sourceByteWidths, wrappedIndex);
     return (BigInt(line.startByte) + BigInt(relative)).toString();
+  };
+
+  /** One line of text with its gutter. The frozen first line can come from an earlier window. */
+  const renderLine = (line: ViewportSnapshot["lines"][number], lineIndex: number, frozen = false) => {
+    const lineView = frozen ? frozenView ?? snapshot : snapshot;
+    const lineStartByte = BigInt(line.startByte);
+    const textEndByte = lineStartByte + BigInt(
+      line.sourceByteWidths.reduce((total, width) => total + width, 0),
+    );
+    const lineEndByte = BigInt(line.endByte);
+    const lineProblems = problems.filter((problem) => {
+      const start = BigInt(problem.startByte);
+      const end = BigInt(problem.endByte);
+      return end > start
+        ? start < textEndByte && end > lineStartByte
+        : start >= lineStartByte && start <= textEndByte;
+    });
+    const lineSeverity = worstSeverity(lineProblems);
+    const diagnosticRanges = lineProblems.flatMap((problem) => {
+      const start = BigInt(problem.startByte);
+      const end = BigInt(problem.endByte);
+      const clippedStart = start > lineStartByte ? start : lineStartByte;
+      const clippedEnd = end < textEndByte ? end : textEndByte;
+      if (clippedStart >= clippedEnd) return [];
+      return [{
+        start: utf16IndexForByte(
+          line.text,
+          line.sourceByteWidths,
+          Number(clippedStart - lineStartByte),
+        ),
+        end: utf16IndexForByte(
+          line.text,
+          line.sourceByteWidths,
+          Number(clippedEnd - lineStartByte),
+        ),
+        severity: problem.severity,
+      }];
+    }).slice(0, MAX_DIAGNOSTICS_PER_LINE);
+    const caretIndices = snapshot.selections.flatMap((selection) => {
+      const active = BigInt(selection.activeByte);
+      if (active < lineStartByte || active > textEndByte) return [];
+      return [utf16IndexForByte(
+        line.text,
+        line.sourceByteWidths,
+        Number(active - lineStartByte),
+      )];
+    });
+    const selectionRanges = snapshot.selections.flatMap((selection) => {
+      const anchor = BigInt(selection.anchorByte);
+      const active = BigInt(selection.activeByte);
+      const start = anchor < active ? anchor : active;
+      const end = anchor > active ? anchor : active;
+      const selectedStart = start > lineStartByte ? start : lineStartByte;
+      const selectedEnd = end < textEndByte ? end : textEndByte;
+      if (selectedStart >= selectedEnd) return [];
+      return [{
+        start: utf16IndexForByte(
+          line.text,
+          line.sourceByteWidths,
+          Number(selectedStart - lineStartByte),
+        ),
+        end: utf16IndexForByte(
+          line.text,
+          line.sourceByteWidths,
+          Number(selectedEnd - lineStartByte),
+        ),
+      }];
+    });
+    const rectangle = snapshot.rectangularSelection;
+    if (rectangle) {
+      const lineNumber = BigInt(line.line);
+      const firstLine = BigInt(rectangle.anchorLine) < BigInt(rectangle.activeLine)
+        ? BigInt(rectangle.anchorLine)
+        : BigInt(rectangle.activeLine);
+      const lastLine = BigInt(rectangle.anchorLine) > BigInt(rectangle.activeLine)
+        ? BigInt(rectangle.anchorLine)
+        : BigInt(rectangle.activeLine);
+      if (lineNumber >= firstLine && lineNumber <= lastLine) {
+        const startColumn = BigInt(rectangle.anchorColumn) < BigInt(rectangle.activeColumn)
+          ? BigInt(rectangle.anchorColumn)
+          : BigInt(rectangle.activeColumn);
+        const endColumn = BigInt(rectangle.anchorColumn) > BigInt(rectangle.activeColumn)
+          ? BigInt(rectangle.anchorColumn)
+          : BigInt(rectangle.activeColumn);
+        const start = utf16IndexForScalarColumn(line.text, startColumn);
+        const end = utf16IndexForScalarColumn(line.text, endColumn);
+        if (start < end) selectionRanges.push({ start, end });
+        // A zero-width column shows a caret on every row it spans.
+        else if (!caretIndices.includes(start)) caretIndices.push(start);
+      }
+    }
+    const syntaxRanges = (lineView.syntax?.highlights ?? []).flatMap((highlight) => {
+      const startByte = BigInt(highlight.startByte);
+      const endByte = BigInt(highlight.endByte);
+      const clippedStart = startByte > lineStartByte ? startByte : lineStartByte;
+      const clippedEnd = endByte < textEndByte ? endByte : textEndByte;
+      if (clippedStart >= clippedEnd) return [];
+      return [{
+        start: utf16IndexForByte(
+          line.text,
+          line.sourceByteWidths,
+          Number(clippedStart - lineStartByte),
+        ),
+        end: utf16IndexForByte(
+          line.text,
+          line.sourceByteWidths,
+          Number(clippedEnd - lineStartByte),
+        ),
+        token: highlight.token,
+      }];
+    });
+    const bracketRanges = matchedBracketOffsets.flatMap((offset) => {
+      if (offset < lineStartByte || offset >= textEndByte) return [];
+      const relative = Number(offset - lineStartByte);
+      return [{
+        start: utf16IndexForByte(line.text, line.sourceByteWidths, relative),
+        end: utf16IndexForByte(line.text, line.sourceByteWidths, relative + 1),
+      }];
+    });
+    const fold = syntax.folds.find((candidate) => candidate.startLine === line.line);
+    const foldCollapsed = fold ? collapsedFolds.includes(fold.startByte) : false;
+    const selectsLineEnding = lineEndByte > textEndByte
+      && snapshot.selections.some((selection) => {
+        const anchor = BigInt(selection.anchorByte);
+        const active = BigInt(selection.activeByte);
+        const start = anchor < active ? anchor : active;
+        const end = anchor > active ? anchor : active;
+        return start < lineEndByte && end > textEndByte;
+      });
+    const hasBookmark = lineView.bookmarks.some((bookmark) => {
+      const offset = BigInt(bookmark);
+      // The byte after a line ending starts the next line, so only a
+      // line without an ending (the last) owns its end offset.
+      return offset >= lineStartByte
+        && (offset < lineEndByte || (lineEndByte === textEndByte && offset <= textEndByte));
+    });
+    return (
+      <div
+        className={`editor-line${caretIndices.length > 0 ? " current" : ""}`}
+        data-line-start={line.startByte}
+        style={wordWrap ? undefined : { height: rowHeight }}
+        key={`${line.startByte}-${lineIndex}`}
+        onPointerDown={(event) => {
+          if (event.button !== 0) return;
+          event.preventDefault();
+          const offset = pointerOffset(event, line);
+          inputRef.current?.focus({ preventScroll: true });
+          if (event.detail === 2 && !event.altKey && !event.shiftKey) {
+            dragSelectionRef.current = null;
+            void executeCommand<Selection>({
+              id: "editor.selectWordAt",
+              context: { windowId: "main", documentId: document.documentId },
+              arguments: { expectedRevision: snapshot.revision, byteOffset: offset },
+            }).then((selected) => {
+              setSnapshot((current) => current
+                ? { ...current, selections: [selected], rectangularSelection: undefined }
+                : current);
+            }).catch((error: unknown) => onStatus(
+              error instanceof Error ? error.message : "Could not select word",
+            ));
+            return;
+          }
+          if (event.detail >= 3 && !event.altKey && !event.shiftKey) {
+            dragSelectionRef.current = null;
+            void commitSelections([{ anchorByte: line.startByte, activeByte: line.endByte }])
+              .catch((error: unknown) => onStatus(
+                error instanceof Error ? error.message : "Could not select line",
+              ));
+            return;
+          }
+          const code = event.currentTarget.querySelector("code");
+          const primaryStart = BigInt(primarySelection.anchorByte) < BigInt(primarySelection.activeByte)
+            ? BigInt(primarySelection.anchorByte) : BigInt(primarySelection.activeByte);
+          const primaryEnd = BigInt(primarySelection.anchorByte) > BigInt(primarySelection.activeByte)
+            ? BigInt(primarySelection.anchorByte) : BigInt(primarySelection.activeByte);
+          const rectangular = (event.altKey && event.shiftKey)
+            || (columnMode && !event.altKey && !event.shiftKey);
+          if (!event.altKey && !event.shiftKey && !columnMode && !snapshot.rectangularSelection
+            && snapshot.selections.length === 1 && primaryStart < primaryEnd
+            && BigInt(offset) >= primaryStart && BigInt(offset) < primaryEnd
+            && event.target instanceof Node && code?.contains(event.target)) {
+            dragSelectionRef.current = {
+              pointerId: event.pointerId,
+              selections: snapshot.selections,
+              targetIndex: 0,
+              fromFrozenLine: frozen,
+              move: {
+                startByte: primaryStart.toString(), endByte: primaryEnd.toString(),
+                pressByte: offset, pressX: event.clientX, pressY: event.clientY,
+                destinationByte: offset, started: false, validDrop: false,
+              },
+            };
+            setTextDragCursor(copyModifierHeld(event) ? "copy" : "move");
+            return;
+          }
+          const relativeByte = Number(BigInt(offset) - BigInt(line.startByte));
+          const column = rectangular && code
+            ? scalarColumnForClientX(line.text, event.clientX, code)
+            : scalarColumnForByte(
+                line.text,
+                line.sourceByteWidths,
+                relativeByte,
+              );
+          const rectangularSelection = rectangular
+            ? {
+                anchorByte: offset,
+                activeByte: offset,
+                anchorLine: line.line,
+                activeLine: line.line,
+                anchorColumn: column,
+                activeColumn: column,
+              }
+            : undefined;
+          const selection: Selection = {
+            anchorByte: event.shiftKey && !event.altKey
+              ? primarySelection.anchorByte
+              : offset,
+            activeByte: offset,
+          };
+          const selections = event.altKey && !event.shiftKey
+            ? [...snapshot.selections, selection]
+            : [selection];
+          const targetIndex = selections.length - 1;
+          dragSelectionRef.current = {
+            pointerId: event.pointerId,
+            selections,
+            targetIndex,
+            fromFrozenLine: frozen,
+            rectangularSelection,
+          };
+          setTextDragCursor("select");
+          setSnapshot((current) => current
+            ? { ...current, selections, rectangularSelection }
+            : current);
+        }}
+        onPointerMove={(event) => {
+          const drag = dragSelectionRef.current;
+          if (!drag || drag.pointerId !== event.pointerId || (event.buttons & 1) === 0) {
+            return;
+          }
+          // Dragging up from the scrolled lines, the pointer passes over the
+          // frozen line on its way to scrolling; it means line 1 only at the top.
+          if (frozen && !drag.fromFrozenLine
+            && ((surfaceRef.current?.scrollTop ?? 0) > 0 || slidPastFrozenLine)) return;
+          event.preventDefault();
+          if (drag.move) {
+            const move = drag.move;
+            if (!move.started && Math.hypot(
+              event.clientX - move.pressX,
+              event.clientY - move.pressY,
+            ) < 4) return;
+            move.started = true;
+            move.validDrop = true;
+            setTextDragCursor(copyModifierHeld(event) ? "copy" : "move");
+            move.destinationByte = pointerOffset(event, line);
+            setDropTargetByte(move.destinationByte);
+            return;
+          }
+          const target = drag.selections[drag.targetIndex];
+          if (!target) return;
+          const activeByte = pointerOffset(event, line);
+          const selection: Selection = drag.rectangularSelection
+            ? { anchorByte: activeByte, activeByte }
+            : { anchorByte: target.anchorByte, activeByte };
+          drag.selections[drag.targetIndex] = selection;
+          if (drag.rectangularSelection) {
+            const relativeByte = Number(
+              BigInt(selection.activeByte) - BigInt(line.startByte),
+            );
+            const code = event.currentTarget.querySelector("code");
+            drag.rectangularSelection = {
+              ...drag.rectangularSelection,
+              activeByte: selection.activeByte,
+              activeLine: line.line,
+              activeColumn: code
+                ? scalarColumnForClientX(line.text, event.clientX, code)
+                : scalarColumnForByte(
+                    line.text,
+                    line.sourceByteWidths,
+                    relativeByte,
+                  ),
+            };
+          }
+          setSnapshot((current) => current
+            ? {
+                ...current,
+                selections: [...drag.selections],
+                rectangularSelection: drag.rectangularSelection,
+              }
+            : current);
+        }}
+      >
+        <span className={`line-number${hasBookmark ? " bookmarked" : ""}`} aria-hidden="true">
+          {fold ? <button
+            type="button"
+            className="fold-toggle"
+            title={foldCollapsed ? "Expand region" : "Collapse region"}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              setCollapsedFolds((current) => foldCollapsed
+                ? current.filter((start) => start !== fold.startByte)
+                : [...current, fold.startByte]);
+            }}
+          >{foldCollapsed ? "▸" : "▾"}</button> : null}
+          {lineSeverity ? <i className={`problem-dot ${lineSeverity}`} aria-hidden="true"
+            title={lineProblems.slice(0, 10).map((problem) => `${SEVERITY_LABELS[problem.severity]}: ${problem.message}`).join("\n")
+              + (lineProblems.length > 10 ? `\n… ${lineProblems.length - 10} more` : "")} /> : null}
+          <span className="line-number-text">{line.continuation ? "·" : line.line}</span>
+          {showLineChanges && lineChangesAvailable && line.change
+            ? <i className={`line-change ${line.change}`} data-line-change={line.change}
+                title={LINE_CHANGE_LABELS[line.change]} />
+            : null}
+        </span>
+        <code>
+          {renderLineText(
+            line.text,
+            selectionRanges,
+            caretIndices,
+            syntaxRanges,
+            bracketRanges,
+            dropTargetByte !== null
+              && BigInt(dropTargetByte) >= lineStartByte
+              && BigInt(dropTargetByte) <= textEndByte
+              ? utf16IndexForByte(
+                  line.text,
+                  line.sourceByteWidths,
+                  Number(BigInt(dropTargetByte) - lineStartByte),
+                )
+              : undefined,
+            highlightMatches ? lineHighlights(line.text, line.sourceByteWidths, lineStartByte, textEndByte, rangeMatches) : [],
+            diagnosticRanges,
+            showWhitespace,
+          )}
+          {foldCollapsed ? <span className="fold-placeholder"> … </span> : null}
+          {selectsLineEnding ? <span className="selection line-ending"> </span> : null}
+          {showLineEndings && line.ending
+            ? <span className="line-ending-mark" data-ending={LINE_ENDING_LABELS[line.ending]} /> : null}
+        </code>
+      </div>
+    );
   };
 
   return (
@@ -2386,6 +2789,9 @@ export function EditorViewport({
           </select>
         </label>
         <IconButton icon="wrap" label="Wrap" tooltip="Word wrap" pressed={wordWrap} onClick={toggleWordWrap} />
+        {canFreeze && onToggleFreezeFirstLine ? <IconButton icon="freezeRow" label="Freeze first line" pressed={freezeFirstLine}
+          tooltip={freezeFirstLine ? "Unfreeze the first line" : "Freeze the first line: it stays in place while you scroll"}
+          onClick={onToggleFreezeFirstLine} /> : null}
         <IconButton icon="column" label="Column editing" tooltip="Column editing: drag selects a rectangle (or hold Alt Shift)"
           pressed={columnMode} onClick={() => setColumnMode((enabled) => !enabled)} />
         <IconButton icon="fold" label="Fold" tooltip="Fold region at caret" disabled={!caretFold}
@@ -2480,7 +2886,7 @@ export function EditorViewport({
             } else {
               void loadDragPage("next");
             }
-          } else if (event.clientY <= bounds.top + AUTO_SCROLL_EDGE) {
+          } else if (!drag.fromFrozenLine && event.clientY <= bounds.top + frozenHeight() + AUTO_SCROLL_EDGE) {
             if (surface.scrollTop > 0) {
               surface.scrollTop = Math.max(0, surface.scrollTop - rowHeight);
               setScrollTop(surface.scrollTop);
@@ -2533,6 +2939,10 @@ export function EditorViewport({
           onCompositionUpdate={(event) => setCompositionText(event.data)}
           onCompositionEnd={onCompositionEnd}
         />
+        <div className="editor-lines">
+        {frozenLine ? <div className="frozen-line" aria-hidden="true" ref={frozenElementRef}>
+          {renderLine(frozenLine, 0, true)}
+        </div> : null}
         <div
           aria-hidden="true"
           className="virtual-lines"
@@ -2540,339 +2950,9 @@ export function EditorViewport({
           style={wordWrap ? undefined : { height: displayedLines.length * rowHeight }}
         >
           <div style={wordWrap ? undefined : { transform: `translateY(${firstVisible * rowHeight}px)` }}>
-            {visibleLines.map(({ line, lineIndex }) => {
-              const lineStartByte = BigInt(line.startByte);
-              const textEndByte = lineStartByte + BigInt(
-                line.sourceByteWidths.reduce((total, width) => total + width, 0),
-              );
-              const lineEndByte = BigInt(line.endByte);
-              const lineProblems = problems.filter((problem) => {
-                const start = BigInt(problem.startByte);
-                const end = BigInt(problem.endByte);
-                return end > start
-                  ? start < textEndByte && end > lineStartByte
-                  : start >= lineStartByte && start <= textEndByte;
-              });
-              const lineSeverity = worstSeverity(lineProblems);
-              const diagnosticRanges = lineProblems.flatMap((problem) => {
-                const start = BigInt(problem.startByte);
-                const end = BigInt(problem.endByte);
-                const clippedStart = start > lineStartByte ? start : lineStartByte;
-                const clippedEnd = end < textEndByte ? end : textEndByte;
-                if (clippedStart >= clippedEnd) return [];
-                return [{
-                  start: utf16IndexForByte(
-                    line.text,
-                    line.sourceByteWidths,
-                    Number(clippedStart - lineStartByte),
-                  ),
-                  end: utf16IndexForByte(
-                    line.text,
-                    line.sourceByteWidths,
-                    Number(clippedEnd - lineStartByte),
-                  ),
-                  severity: problem.severity,
-                }];
-              }).slice(0, MAX_DIAGNOSTICS_PER_LINE);
-              const caretIndices = snapshot.selections.flatMap((selection) => {
-                const active = BigInt(selection.activeByte);
-                if (active < lineStartByte || active > textEndByte) return [];
-                return [utf16IndexForByte(
-                  line.text,
-                  line.sourceByteWidths,
-                  Number(active - lineStartByte),
-                )];
-              });
-              const selectionRanges = snapshot.selections.flatMap((selection) => {
-                const anchor = BigInt(selection.anchorByte);
-                const active = BigInt(selection.activeByte);
-                const start = anchor < active ? anchor : active;
-                const end = anchor > active ? anchor : active;
-                const selectedStart = start > lineStartByte ? start : lineStartByte;
-                const selectedEnd = end < textEndByte ? end : textEndByte;
-                if (selectedStart >= selectedEnd) return [];
-                return [{
-                  start: utf16IndexForByte(
-                    line.text,
-                    line.sourceByteWidths,
-                    Number(selectedStart - lineStartByte),
-                  ),
-                  end: utf16IndexForByte(
-                    line.text,
-                    line.sourceByteWidths,
-                    Number(selectedEnd - lineStartByte),
-                  ),
-                }];
-              });
-              const rectangle = snapshot.rectangularSelection;
-              if (rectangle) {
-                const lineNumber = BigInt(line.line);
-                const firstLine = BigInt(rectangle.anchorLine) < BigInt(rectangle.activeLine)
-                  ? BigInt(rectangle.anchorLine)
-                  : BigInt(rectangle.activeLine);
-                const lastLine = BigInt(rectangle.anchorLine) > BigInt(rectangle.activeLine)
-                  ? BigInt(rectangle.anchorLine)
-                  : BigInt(rectangle.activeLine);
-                if (lineNumber >= firstLine && lineNumber <= lastLine) {
-                  const startColumn = BigInt(rectangle.anchorColumn) < BigInt(rectangle.activeColumn)
-                    ? BigInt(rectangle.anchorColumn)
-                    : BigInt(rectangle.activeColumn);
-                  const endColumn = BigInt(rectangle.anchorColumn) > BigInt(rectangle.activeColumn)
-                    ? BigInt(rectangle.anchorColumn)
-                    : BigInt(rectangle.activeColumn);
-                  const start = utf16IndexForScalarColumn(line.text, startColumn);
-                  const end = utf16IndexForScalarColumn(line.text, endColumn);
-                  if (start < end) selectionRanges.push({ start, end });
-                  // A zero-width column shows a caret on every row it spans.
-                  else if (!caretIndices.includes(start)) caretIndices.push(start);
-                }
-              }
-              const syntaxRanges = syntax.highlights.flatMap((highlight) => {
-                const startByte = BigInt(highlight.startByte);
-                const endByte = BigInt(highlight.endByte);
-                const clippedStart = startByte > lineStartByte ? startByte : lineStartByte;
-                const clippedEnd = endByte < textEndByte ? endByte : textEndByte;
-                if (clippedStart >= clippedEnd) return [];
-                return [{
-                  start: utf16IndexForByte(
-                    line.text,
-                    line.sourceByteWidths,
-                    Number(clippedStart - lineStartByte),
-                  ),
-                  end: utf16IndexForByte(
-                    line.text,
-                    line.sourceByteWidths,
-                    Number(clippedEnd - lineStartByte),
-                  ),
-                  token: highlight.token,
-                }];
-              });
-              const bracketRanges = matchedBracketOffsets.flatMap((offset) => {
-                if (offset < lineStartByte || offset >= textEndByte) return [];
-                const relative = Number(offset - lineStartByte);
-                return [{
-                  start: utf16IndexForByte(line.text, line.sourceByteWidths, relative),
-                  end: utf16IndexForByte(line.text, line.sourceByteWidths, relative + 1),
-                }];
-              });
-              const fold = syntax.folds.find((candidate) => candidate.startLine === line.line);
-              const foldCollapsed = fold ? collapsedFolds.includes(fold.startByte) : false;
-              const selectsLineEnding = lineEndByte > textEndByte
-                && snapshot.selections.some((selection) => {
-                  const anchor = BigInt(selection.anchorByte);
-                  const active = BigInt(selection.activeByte);
-                  const start = anchor < active ? anchor : active;
-                  const end = anchor > active ? anchor : active;
-                  return start < lineEndByte && end > textEndByte;
-                });
-              const hasBookmark = snapshot.bookmarks.some((bookmark) => {
-                const offset = BigInt(bookmark);
-                // The byte after a line ending starts the next line, so only a
-                // line without an ending (the last) owns its end offset.
-                return offset >= lineStartByte
-                  && (offset < lineEndByte || (lineEndByte === textEndByte && offset <= textEndByte));
-              });
-              return (
-                <div
-                  className={`editor-line${caretIndices.length > 0 ? " current" : ""}`}
-                  data-line-start={line.startByte}
-                  style={wordWrap ? undefined : { height: rowHeight }}
-                  key={`${line.startByte}-${lineIndex}`}
-                  onPointerDown={(event) => {
-                    if (event.button !== 0) return;
-                    event.preventDefault();
-                    const offset = pointerOffset(event, lineIndex);
-                    inputRef.current?.focus({ preventScroll: true });
-                    if (event.detail === 2 && !event.altKey && !event.shiftKey) {
-                      dragSelectionRef.current = null;
-                      void executeCommand<Selection>({
-                        id: "editor.selectWordAt",
-                        context: { windowId: "main", documentId: document.documentId },
-                        arguments: { expectedRevision: snapshot.revision, byteOffset: offset },
-                      }).then((selected) => {
-                        setSnapshot((current) => current
-                          ? { ...current, selections: [selected], rectangularSelection: undefined }
-                          : current);
-                      }).catch((error: unknown) => onStatus(
-                        error instanceof Error ? error.message : "Could not select word",
-                      ));
-                      return;
-                    }
-                    if (event.detail >= 3 && !event.altKey && !event.shiftKey) {
-                      dragSelectionRef.current = null;
-                      void commitSelections([{ anchorByte: line.startByte, activeByte: line.endByte }])
-                        .catch((error: unknown) => onStatus(
-                          error instanceof Error ? error.message : "Could not select line",
-                        ));
-                      return;
-                    }
-                    const code = event.currentTarget.querySelector("code");
-                    const primaryStart = BigInt(primarySelection.anchorByte) < BigInt(primarySelection.activeByte)
-                      ? BigInt(primarySelection.anchorByte) : BigInt(primarySelection.activeByte);
-                    const primaryEnd = BigInt(primarySelection.anchorByte) > BigInt(primarySelection.activeByte)
-                      ? BigInt(primarySelection.anchorByte) : BigInt(primarySelection.activeByte);
-                    const rectangular = (event.altKey && event.shiftKey)
-                      || (columnMode && !event.altKey && !event.shiftKey);
-                    if (!event.altKey && !event.shiftKey && !columnMode && !snapshot.rectangularSelection
-                      && snapshot.selections.length === 1 && primaryStart < primaryEnd
-                      && BigInt(offset) >= primaryStart && BigInt(offset) < primaryEnd
-                      && event.target instanceof Node && code?.contains(event.target)) {
-                      dragSelectionRef.current = {
-                        pointerId: event.pointerId,
-                        selections: snapshot.selections,
-                        targetIndex: 0,
-                        move: {
-                          startByte: primaryStart.toString(), endByte: primaryEnd.toString(),
-                          pressByte: offset, pressX: event.clientX, pressY: event.clientY,
-                          destinationByte: offset, started: false, validDrop: false,
-                        },
-                      };
-                      setTextDragCursor(copyModifierHeld(event) ? "copy" : "move");
-                      return;
-                    }
-                    const relativeByte = Number(BigInt(offset) - BigInt(line.startByte));
-                    const column = rectangular && code
-                      ? scalarColumnForClientX(line.text, event.clientX, code)
-                      : scalarColumnForByte(
-                          line.text,
-                          line.sourceByteWidths,
-                          relativeByte,
-                        );
-                    const rectangularSelection = rectangular
-                      ? {
-                          anchorByte: offset,
-                          activeByte: offset,
-                          anchorLine: line.line,
-                          activeLine: line.line,
-                          anchorColumn: column,
-                          activeColumn: column,
-                        }
-                      : undefined;
-                    const selection: Selection = {
-                      anchorByte: event.shiftKey && !event.altKey
-                        ? primarySelection.anchorByte
-                        : offset,
-                      activeByte: offset,
-                    };
-                    const selections = event.altKey && !event.shiftKey
-                      ? [...snapshot.selections, selection]
-                      : [selection];
-                    const targetIndex = selections.length - 1;
-                    dragSelectionRef.current = {
-                      pointerId: event.pointerId,
-                      selections,
-                      targetIndex,
-                      rectangularSelection,
-                    };
-                    setTextDragCursor("select");
-                    setSnapshot((current) => current
-                      ? { ...current, selections, rectangularSelection }
-                      : current);
-                  }}
-                  onPointerMove={(event) => {
-                    const drag = dragSelectionRef.current;
-                    if (!drag || drag.pointerId !== event.pointerId || (event.buttons & 1) === 0) {
-                      return;
-                    }
-                    event.preventDefault();
-                    if (drag.move) {
-                      const move = drag.move;
-                      if (!move.started && Math.hypot(
-                        event.clientX - move.pressX,
-                        event.clientY - move.pressY,
-                      ) < 4) return;
-                      move.started = true;
-                      move.validDrop = true;
-                      setTextDragCursor(copyModifierHeld(event) ? "copy" : "move");
-                      move.destinationByte = pointerOffset(event, lineIndex);
-                      setDropTargetByte(move.destinationByte);
-                      return;
-                    }
-                    const target = drag.selections[drag.targetIndex];
-                    if (!target) return;
-                    const activeByte = pointerOffset(event, lineIndex);
-                    const selection: Selection = drag.rectangularSelection
-                      ? { anchorByte: activeByte, activeByte }
-                      : { anchorByte: target.anchorByte, activeByte };
-                    drag.selections[drag.targetIndex] = selection;
-                    if (drag.rectangularSelection) {
-                      const relativeByte = Number(
-                        BigInt(selection.activeByte) - BigInt(line.startByte),
-                      );
-                      const code = event.currentTarget.querySelector("code");
-                      drag.rectangularSelection = {
-                        ...drag.rectangularSelection,
-                        activeByte: selection.activeByte,
-                        activeLine: line.line,
-                        activeColumn: code
-                          ? scalarColumnForClientX(line.text, event.clientX, code)
-                          : scalarColumnForByte(
-                              line.text,
-                              line.sourceByteWidths,
-                              relativeByte,
-                            ),
-                      };
-                    }
-                    setSnapshot((current) => current
-                      ? {
-                          ...current,
-                          selections: [...drag.selections],
-                          rectangularSelection: drag.rectangularSelection,
-                        }
-                      : current);
-                  }}
-                >
-                  <span className={`line-number${hasBookmark ? " bookmarked" : ""}`} aria-hidden="true">
-                    {fold ? <button
-                      type="button"
-                      className="fold-toggle"
-                      title={foldCollapsed ? "Expand region" : "Collapse region"}
-                      onPointerDown={(event) => event.stopPropagation()}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setCollapsedFolds((current) => foldCollapsed
-                          ? current.filter((start) => start !== fold.startByte)
-                          : [...current, fold.startByte]);
-                      }}
-                    >{foldCollapsed ? "▸" : "▾"}</button> : null}
-                    {lineSeverity ? <i className={`problem-dot ${lineSeverity}`} aria-hidden="true"
-                      title={lineProblems.slice(0, 10).map((problem) => `${SEVERITY_LABELS[problem.severity]}: ${problem.message}`).join("\n")
-                        + (lineProblems.length > 10 ? `\n… ${lineProblems.length - 10} more` : "")} /> : null}
-                    <span className="line-number-text">{line.continuation ? "·" : line.line}</span>
-                    {showLineChanges && lineChangesAvailable && line.change
-                      ? <i className={`line-change ${line.change}`} data-line-change={line.change}
-                          title={LINE_CHANGE_LABELS[line.change]} />
-                      : null}
-                  </span>
-                  <code>
-                    {renderLineText(
-                      line.text,
-                      selectionRanges,
-                      caretIndices,
-                      syntaxRanges,
-                      bracketRanges,
-                      dropTargetByte !== null
-                        && BigInt(dropTargetByte) >= lineStartByte
-                        && BigInt(dropTargetByte) <= textEndByte
-                        ? utf16IndexForByte(
-                            line.text,
-                            line.sourceByteWidths,
-                            Number(BigInt(dropTargetByte) - lineStartByte),
-                          )
-                        : undefined,
-                      highlightMatches ? lineHighlights(line.text, line.sourceByteWidths, lineStartByte, textEndByte, rangeMatches) : [],
-                      diagnosticRanges,
-                      showWhitespace,
-                    )}
-                    {foldCollapsed ? <span className="fold-placeholder"> … </span> : null}
-                    {selectsLineEnding ? <span className="selection line-ending"> </span> : null}
-                    {showLineEndings && line.ending
-                      ? <span className="line-ending-mark" data-ending={LINE_ENDING_LABELS[line.ending]} /> : null}
-                  </code>
-                </div>
-              );
-            })}
+            {visibleLines.map(({ line, lineIndex }) => renderLine(line, lineIndex))}
           </div>
+        </div>
         </div>
       </div>
       {showDocumentMap ? <div className="document-map" ref={mapRef} role="button" tabIndex={0}

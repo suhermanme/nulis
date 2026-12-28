@@ -81,7 +81,7 @@ export const WORKBENCH_ACTIONS = [
   "file.quickOpen", "file.print", "file.pageSetup", "file.exportPdf", "file.exportSelectionPdf", "edit.pasteFromHistory",
   "view.toggleStructureMode",
   "view.toggleWordWrap", "view.toggleWhitespace", "view.toggleLineEndings", "view.toggleLineNumbers",
-  "view.toggleColumnMarker", "view.zoomIn", "view.zoomOut", "view.zoomReset", "view.toggleAlwaysOnTop",
+  "view.toggleColumnMarker", "view.toggleFreezeFirstLine", "view.zoomIn", "view.zoomOut", "view.zoomReset", "view.toggleAlwaysOnTop",
   "workspace.rename", "workspace.groupRight", "workspace.groupDown", "workspace.ungroup",
   "workspace.popOutPane", "workspace.closePane", "workspace.focusNextPane", "workspace.focusPreviousPane",
   "workspace.growPane", "workspace.shrinkPane",

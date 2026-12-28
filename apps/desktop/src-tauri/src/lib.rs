@@ -147,6 +147,7 @@ const VIEW_MENU_COMMANDS: &[(&str, &str)] = &[
     ("view.toggleLineEndings", "Show/Hide Line Endings"),
     ("view.toggleLineNumbers", "Show/Hide Line Numbers"),
     ("view.toggleColumnMarker", "Show/Hide Column Marker"),
+    ("view.toggleFreezeFirstLine", "Freeze/Unfreeze First Line"),
     ("view.zoomIn", "Zoom In"),
     ("view.zoomOut", "Zoom Out"),
     ("view.zoomReset", "Reset Zoom"),
