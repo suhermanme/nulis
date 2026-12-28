@@ -111,3 +111,25 @@ test("closes on Escape, the key every other aria-modal dialog answers", async ()
   fireEvent.keyDown(window, { key: "Enter" });
   expect(onClose).toHaveBeenCalledTimes(1);
 });
+
+test("a plugin that can't be used shows why and can only be uninstalled", async () => {
+  const plugin: PluginSummary = {
+    id: "old.plugin", name: "old.plugin", version: "", digest: "", apiVersion: 0, requestedPermissions: [],
+    approved: false, enabled: false, disabledCapabilities: [], languages: [], commands: [],
+    problem: "plugin manifest is malformed: missing field `id`",
+  };
+  let present = true;
+  vi.mocked(listCommands).mockResolvedValue([]);
+  vi.mocked(executeCommand).mockImplementation(async (request: ExecuteCommandRequest) => {
+    if (request.id === "plugin.uninstall") present = false;
+    return (request.id === "plugin.list" && present ? [plugin] : []) as never;
+  });
+  render(<PluginPanel onClose={vi.fn()} onCommandsChange={vi.fn()} onStatus={vi.fn()} />);
+  expect(await screen.findByText(plugin.problem!)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Approve requested access" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Uninstall old.plugin" }));
+  expect(await screen.findByText("No plugins installed.")).toBeInTheDocument();
+  expect(executeCommand).toHaveBeenCalledWith({
+    id: "plugin.uninstall", context: { windowId: "main" }, arguments: { id: "old.plugin" },
+  });
+});

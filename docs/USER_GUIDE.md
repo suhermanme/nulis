@@ -767,6 +767,7 @@ Click **Plugins** in the main toolbar.
 - **Install from folder…** installs a plugin package from a folder on disk.
 - A newly installed plugin does nothing until you press **Approve requested access**. The panel shows what the plugin asks for. Approval is tied to the exact content of the package: if the plugin's files change, it must be approved again.
 - **Revoke** withdraws approval; **Uninstall** removes the plugin.
+- A plugin that is damaged, made for another version of Nulis, or in conflict with another plugin is listed as **Can't be used**, with the reason. It does not affect the others and can be uninstalled.
 - **Disable** makes an approved plugin inert without revoking it. Each feature the plugin contributes — **Commands**, **Languages**, **Highlight**, **Indentation**, **Completion**, **Snippets** — has its own checkbox, so you can keep a language and turn off, say, only its colors.
 - A plugin that adds a language supplies it as data: file associations, comments, highlighting, indentation, completion, and snippets, with **no JavaScript and no process**. Turning **Languages** off removes the language, its associations, and its providers; an open document then shows as Plain Text until it is reopened.
 

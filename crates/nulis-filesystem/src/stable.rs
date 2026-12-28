@@ -90,6 +90,12 @@ impl StableSource {
         FileSource::from_file(self.file.try_clone()?)
     }
 
+    /// Whether these bytes are out of reach of whoever writes the file.
+    #[must_use]
+    pub fn is_private(&self) -> bool {
+        self.private
+    }
+
     /// Whether the bytes are still the ones that were opened. A file that was
     /// replaced (rather than rewritten) stays intact behind the open handle.
     #[must_use]

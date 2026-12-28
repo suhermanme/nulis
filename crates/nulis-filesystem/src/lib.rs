@@ -14,7 +14,7 @@ pub use compare::{
 };
 pub use places::{list_place, places, Place, PlaceDirectory, PlaceEntry, PlaceKind};
 pub use recovery::{checkpoint_recovery, load_recovery_manifest, RecoveryError, RecoveryManifest};
-pub use save::{fingerprint, save_atomic, FileFingerprint, SaveError};
+pub use save::{fingerprint, is_rewritten_in_place, save_atomic, FileFingerprint, SaveError};
 pub use session::{
     LayoutGroup, LayoutNode, SessionError, SessionStore, SplitDirection, WorkbenchSession,
     DEFAULT_WORKSPACE_NAME, MAX_LAYOUT_DEPTH, MAX_LAYOUT_GROUPS, MAX_LAYOUT_PANES,

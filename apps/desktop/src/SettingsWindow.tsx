@@ -1047,7 +1047,7 @@ export function SettingsWindow({
       <fieldset className="settings-group"><legend>Installed plugins</legend>
         {plugins.length === 0 ? <p className="settings-help">No plugins installed.</p> : <ul className="settings-list" aria-label="Plugins">
           {plugins.map((plugin) => <li key={plugin.id}><strong>{plugin.name}</strong><code>{plugin.version}</code>
-            <span>{plugin.approved ? "Approved" : "Approval required"}</span></li>)}
+            <span>{plugin.problem ? "Can't be used" : plugin.approved ? "Approved" : "Approval required"}</span></li>)}
         </ul>}
         <button type="button" onClick={() => onMainAction("workbench.openPlugins")}>Manage Plugins…</button>
       </fieldset>

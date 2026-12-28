@@ -1061,6 +1061,35 @@ fn hexadecimal_commands_share_revision_checked_document_state() {
 }
 
 #[test]
+fn a_plugin_that_cannot_be_used_stops_no_command() {
+    let application_data = tempfile::tempdir().expect("application data");
+    let core = NulisCore::with_session_root(application_data.path().into());
+    let run = |id: &str, arguments| core.execute_command(id, CommandContext::default(), arguments);
+    let root = core
+        .plugin_state()
+        .expect("plugins")
+        .catalog
+        .root()
+        .to_path_buf();
+    std::fs::create_dir_all(root.join("old.plugin")).expect("folder");
+    std::fs::write(root.join("old.plugin/plugin.json"), "{}").expect("manifest");
+
+    run("file.new", serde_json::json!({ "name": "a.txt" })).expect("other commands work");
+    let listed = run("plugin.list", Value::Null).expect("list");
+    assert_eq!(listed[0]["id"], "old.plugin");
+    assert!(listed[0]["problem"].is_string());
+    let removed = run(
+        "plugin.uninstall",
+        serde_json::json!({ "id": "old.plugin" }),
+    );
+    assert_eq!(removed.expect("uninstall"), true);
+    assert_eq!(
+        run("plugin.list", Value::Null).expect("list"),
+        serde_json::json!([])
+    );
+}
+
+#[test]
 fn plugin_install_approval_and_revision_changes_control_command_visibility() {
     let application_data = tempfile::tempdir().expect("application data");
     let source = tempfile::tempdir().expect("plugin source");

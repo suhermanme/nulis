@@ -535,6 +535,10 @@ impl NulisCore {
         context: CommandContext,
         arguments: Value,
     ) -> CommandResult {
+        if let Some(document_id) = &context.document_id {
+            self.documents
+                .wait_for_save(&DocumentId(document_id.clone()));
+        }
         if id.starts_with("customization.") || id.starts_with("theme.") {
             return self.execute_customization_command(id, arguments);
         }

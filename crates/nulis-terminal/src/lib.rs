@@ -6,8 +6,8 @@ use std::{
     collections::{BTreeMap, VecDeque},
     io::{Read, Write},
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        mpsc, Arc, Mutex,
     },
     thread,
 };
@@ -15,6 +15,8 @@ use thiserror::Error;
 
 pub const MAX_TERMINAL_SESSIONS: usize = 16;
 pub const MAX_TERMINAL_INPUT_BYTES: usize = 64 * 1024;
+/// Input kept for a program that is not reading it.
+pub const MAX_TERMINAL_PENDING_INPUT_BYTES: usize = 1024 * 1024;
 pub const MAX_TERMINAL_READ_BYTES: usize = 64 * 1024;
 pub const MAX_TERMINAL_BUFFER_BYTES: usize = 1024 * 1024;
 const MAX_TERMINAL_ARGUMENTS: usize = 128;
@@ -115,6 +117,8 @@ pub enum TerminalError {
     EnvironmentTooLarge,
     #[error("terminal input exceeds {MAX_TERMINAL_INPUT_BYTES} bytes")]
     InputTooLarge,
+    #[error("the program in this terminal is not reading its input")]
+    InputNotRead,
     #[error("terminal read limit must be in 1..={MAX_TERMINAL_READ_BYTES}")]
     InvalidReadLimit,
     #[error("terminal output cursor {cursor} exceeds current output end {end}")]
@@ -180,13 +184,68 @@ impl OutputBuffer {
     }
 }
 
+/// Passes input to a terminal on a thread of its own: writing blocks while
+/// the program does not read, and must not hold up anything else.
+struct InputWriter {
+    queue: mpsc::Sender<Vec<u8>>,
+    pending: Arc<AtomicUsize>,
+    failure: Arc<Mutex<Option<String>>>,
+}
+
+impl InputWriter {
+    fn start(mut writer: Box<dyn Write + Send>) -> std::io::Result<Self> {
+        let (queue, input) = mpsc::channel::<Vec<u8>>();
+        let pending = Arc::new(AtomicUsize::new(0));
+        let failure = Arc::new(Mutex::new(None));
+        let (waiting, failed) = (Arc::clone(&pending), Arc::clone(&failure));
+        thread::Builder::new()
+            .name("nulis-terminal-writer".into())
+            .spawn(move || {
+                for bytes in input {
+                    let written = writer.write_all(&bytes).and_then(|()| writer.flush());
+                    waiting.fetch_sub(bytes.len(), Ordering::AcqRel);
+                    if let Err(error) = written {
+                        if let Ok(mut failed) = failed.lock() {
+                            *failed = Some(error.to_string());
+                        }
+                        break;
+                    }
+                }
+            })?;
+        Ok(Self {
+            queue,
+            pending,
+            failure,
+        })
+    }
+
+    fn write(&self, bytes: &[u8]) -> Result<(), TerminalError> {
+        let failure = self
+            .failure
+            .lock()
+            .map_err(|_| TerminalError::StateUnavailable)?;
+        if let Some(error) = failure.as_ref() {
+            return Err(TerminalError::Operation(error.clone()));
+        }
+        drop(failure);
+        let before = self.pending.fetch_add(bytes.len(), Ordering::AcqRel);
+        if before + bytes.len() > MAX_TERMINAL_PENDING_INPUT_BYTES {
+            self.pending.fetch_sub(bytes.len(), Ordering::AcqRel);
+            return Err(TerminalError::InputNotRead);
+        }
+        self.queue
+            .send(bytes.to_vec())
+            .map_err(|_| TerminalError::Operation("the terminal has closed".into()))
+    }
+}
+
 struct TerminalSession {
     id: TerminalId,
     title: String,
     size: TerminalSize,
     master: Box<dyn MasterPty + Send>,
     child: Box<dyn Child + Send + Sync>,
-    writer: Box<dyn Write + Send>,
+    writer: InputWriter,
     output: Arc<Mutex<OutputBuffer>>,
     reader_ended: Arc<AtomicBool>,
     exit_code: Option<u32>,
@@ -283,6 +342,8 @@ impl TerminalManager {
             .master
             .take_writer()
             .map_err(|error| TerminalError::Operation(error.to_string()))?;
+        let writer = InputWriter::start(writer)
+            .map_err(|error| TerminalError::Operation(error.to_string()))?;
         let output = Arc::new(Mutex::new(OutputBuffer::default()));
         let reader_output = Arc::clone(&output);
         let reader_ended = Arc::new(AtomicBool::new(false));
@@ -350,26 +411,23 @@ impl TerminalManager {
             .collect()
     }
 
-    /// Writes a bounded byte payload to a terminal.
+    /// Passes a bounded byte payload to a terminal without waiting for its
+    /// program to read it.
     ///
     /// # Errors
-    /// Returns an error for an unknown session, oversized input, or I/O failure.
+    /// Returns an error for an unknown session, oversized input, too much
+    /// input the program has not read, or an earlier I/O failure.
     pub fn write(&self, id: &TerminalId, bytes: &[u8]) -> Result<(), TerminalError> {
         if bytes.len() > MAX_TERMINAL_INPUT_BYTES {
             return Err(TerminalError::InputTooLarge);
         }
-        let mut sessions = self
-            .sessions
+        self.sessions
             .lock()
-            .map_err(|_| TerminalError::StateUnavailable)?;
-        let session = sessions
-            .get_mut(id)
-            .ok_or_else(|| TerminalError::UnknownTerminal(id.clone()))?;
-        session
+            .map_err(|_| TerminalError::StateUnavailable)?
+            .get(id)
+            .ok_or_else(|| TerminalError::UnknownTerminal(id.clone()))?
             .writer
-            .write_all(bytes)
-            .and_then(|()| session.writer.flush())
-            .map_err(|error| TerminalError::Operation(error.to_string()))
+            .write(bytes)
     }
 
     /// Reads a bounded output page from an absolute stream cursor.
@@ -667,6 +725,48 @@ mod tests {
         manager.close(&id).expect("close");
         let closed = manager.list().expect("closed list");
         assert_eq!(closed.len(), 0, "closing left the session listed");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_reads_nothing_holds_up_no_other_terminal() {
+        let manager = std::sync::Arc::new(TerminalManager::default());
+        let spawn = |script: &str| {
+            manager
+                .spawn(&TerminalSpawnRequest {
+                    program: Some("/bin/sh".into()),
+                    arguments: vec!["-c".into(), script.into()],
+                    cwd: None,
+                    environment: BTreeMap::new(),
+                    size: TerminalSize::default(),
+                })
+                .expect("spawn")
+                .terminal_id
+        };
+        // Raw mode, so that the terminal does not discard a line that is too long.
+        let stuck = spawn("stty raw -echo; echo ready; exec sleep 60");
+        let other = spawn("read line; echo \"got $line\"");
+        let shows = |id: &super::TerminalId, text: &str| {
+            (0..500).any(|_| {
+                thread::sleep(Duration::from_millis(10));
+                let output = manager.read(id, 0, 4096).expect("read").bytes;
+                String::from_utf8_lossy(&output).contains(text)
+            })
+        };
+        assert!(shows(&stuck, "ready"));
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let (writing, id) = (std::sync::Arc::clone(&manager), stuck.clone());
+        thread::spawn(move || {
+            let full = (0..64).find_map(|_| writing.write(&id, &vec![b'x'; 64 * 1024]).err());
+            let _ = sender.send(full);
+        });
+        let full = receiver
+            .recv_timeout(Duration::from_secs(10))
+            .expect("writing does not wait for the program");
+        assert!(matches!(full, Some(super::TerminalError::InputNotRead)));
+        manager.write(&other, b"hello\n").expect("write");
+        assert!(shows(&other, "got hello"));
+        manager.close(&stuck).expect("close");
     }
 
     #[test]

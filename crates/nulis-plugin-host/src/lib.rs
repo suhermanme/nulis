@@ -693,6 +693,9 @@ pub struct PluginSummary {
     pub disabled_capabilities: BTreeSet<PluginCapability>,
     pub commands: Vec<PluginCommandContribution>,
     pub languages: Vec<PluginLanguageSummary>,
+    /// Why an installed package cannot be used; it can only be uninstalled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
 }
 
 /// The language half of a plugin summary: enough for Settings, without the
@@ -971,37 +974,55 @@ impl PluginCatalog {
     /// Discovers bounded direct-child packages in stable identifier order.
     ///
     /// # Errors
-    /// Returns a validation or storage error; invalid packages are never
-    /// silently activated.
+    /// Returns a storage error. A package that is damaged, made for another
+    /// version, or in conflict with another one is left out and does not stop
+    /// the others; [`Self::list`] says why.
     pub fn packages(&self) -> Result<Vec<PluginPackage>, PluginError> {
+        Ok(self.scan()?.0)
+    }
+
+    /// The usable packages and the unusable ones, each in stable order.
+    fn scan(&self) -> Result<(Vec<PluginPackage>, Vec<UnusablePlugin>), PluginError> {
         fs::create_dir_all(&self.root).map_err(PluginError::io)?;
         validate_plugin_directory(&self.root)?;
-        let mut packages = Vec::new();
+        let mut loaded = Vec::new();
+        let mut unusable = Vec::new();
         for entry in fs::read_dir(&self.root).map_err(PluginError::io)? {
             let entry = entry.map_err(PluginError::io)?;
             let metadata = entry.metadata().map_err(PluginError::io)?;
-            if !metadata.is_dir() || entry.file_name().to_string_lossy().starts_with('.') {
+            let folder = entry.file_name().to_string_lossy().into_owned();
+            if !metadata.is_dir() || folder.starts_with('.') {
                 continue;
             }
-            packages.push(PluginPackage::load(&entry.path())?);
-            if packages.len() > MAX_INSTALLED_PLUGINS {
+            let path = entry.path();
+            match PluginPackage::load(&path) {
+                Ok(package) => loaded.push((package, folder, path)),
+                Err(error) => unusable.push(UnusablePlugin {
+                    folder,
+                    path,
+                    error,
+                }),
+            }
+            if loaded.len() + unusable.len() > MAX_INSTALLED_PLUGINS {
                 return Err(limit("installedPlugins", MAX_INSTALLED_PLUGINS as u64));
             }
         }
-        packages.sort_by(|left, right| left.manifest.id.cmp(&right.manifest.id));
-        let mut ids = BTreeSet::new();
-        let mut commands = BTreeSet::new();
-        for package in &packages {
-            if !ids.insert(&package.manifest.id) {
-                return Err(PluginError::DuplicatePlugin(package.manifest.id.clone()));
-            }
-            for command in &package.manifest.contributes.commands {
-                if !commands.insert(&command.command) {
-                    return Err(PluginError::DuplicateCommand(command.command.clone()));
-                }
+        loaded.sort_by(|left, right| {
+            (&left.0.manifest.id, &left.1).cmp(&(&right.0.manifest.id, &right.1))
+        });
+        let mut packages: Vec<PluginPackage> = Vec::with_capacity(loaded.len());
+        for (package, folder, path) in loaded {
+            match conflict(&package, &packages) {
+                None => packages.push(package),
+                Some(error) => unusable.push(UnusablePlugin {
+                    folder,
+                    path,
+                    error,
+                }),
             }
         }
-        Ok(packages)
+        unusable.sort_by(|left, right| left.folder.cmp(&right.folder));
+        Ok((packages, unusable))
     }
 
     /// Returns bounded metadata and exact-digest approval state.
@@ -1009,12 +1030,14 @@ impl PluginCatalog {
     /// # Errors
     /// Returns a package, validation, or grant-store error.
     pub fn list(&self) -> Result<Vec<PluginSummary>, PluginError> {
-        self.packages()?
+        let (packages, unusable) = self.scan()?;
+        packages
             .into_iter()
             .map(|package| {
                 let activation = self.grants.activation_for(&package)?;
                 Ok(summary(&package, activation.as_ref()))
             })
+            .chain(unusable.into_iter().map(|plugin| Ok(plugin.summary())))
             .collect()
     }
 
@@ -1097,8 +1120,8 @@ impl PluginCatalog {
         let package = PluginPackage::load(source_root)?;
         fs::create_dir_all(&self.root).map_err(PluginError::io)?;
         validate_plugin_directory(&self.root)?;
-        let installed = self.packages()?;
-        if installed.len() >= MAX_INSTALLED_PLUGINS {
+        let (installed, unusable) = self.scan()?;
+        if installed.len() + unusable.len() >= MAX_INSTALLED_PLUGINS {
             return Err(limit("installedPlugins", MAX_INSTALLED_PLUGINS as u64));
         }
         if installed
@@ -1110,6 +1133,9 @@ impl PluginCatalog {
         let destination = self.root.join(&package.manifest.id);
         if destination.exists() {
             return Err(PluginError::AlreadyInstalled(package.manifest.id));
+        }
+        if let Some(error) = conflict(&package, &installed) {
+            return Err(error);
         }
         let temporary = tempfile::Builder::new()
             .prefix(".plugin-install-")
@@ -1136,15 +1162,29 @@ impl PluginCatalog {
 
     /// Deletes one installed package after resolving its exact validated root.
     /// Its grant is revoked first so a failed later discovery cannot reactivate it.
+    /// A package that cannot be used is known by its folder name.
     ///
     /// # Errors
     /// Returns a validation or storage error.
     pub fn uninstall(&self, plugin_id: &str) -> Result<bool, PluginError> {
-        let Some(package) = self.get(plugin_id)? else {
+        let (packages, unusable) = self.scan()?;
+        let usable = packages
+            .iter()
+            .find(|package| package.manifest.id == plugin_id)
+            .map(PluginPackage::root);
+        let folder = usable.or_else(|| {
+            unusable
+                .iter()
+                .find(|plugin| plugin.folder == plugin_id)
+                .map(|plugin| plugin.path.as_path())
+        });
+        let Some(folder) = folder else {
             return Ok(false);
         };
-        self.grants.revoke(plugin_id)?;
-        fs::remove_dir_all(package.root()).map_err(PluginError::io)?;
+        if usable.is_some() || validate_id(plugin_id, "plugin").is_ok() {
+            self.grants.revoke(plugin_id)?;
+        }
+        fs::remove_dir_all(folder).map_err(PluginError::io)?;
         sync_parent(&self.root)?;
         Ok(true)
     }
@@ -1177,7 +1217,58 @@ fn summary(package: &PluginPackage, activation: Option<&PluginActivation>) -> Pl
                 capabilities: language.capabilities(),
             })
             .collect(),
+        problem: None,
     }
+}
+
+/// An installed package that cannot be used, known by its folder.
+struct UnusablePlugin {
+    folder: String,
+    path: PathBuf,
+    error: PluginError,
+}
+
+impl UnusablePlugin {
+    fn summary(self) -> PluginSummary {
+        PluginSummary {
+            name: self.folder.clone(),
+            id: self.folder,
+            version: String::new(),
+            digest: String::new(),
+            api_version: 0,
+            requested_permissions: BTreeSet::new(),
+            approved: false,
+            enabled: false,
+            disabled_capabilities: BTreeSet::new(),
+            commands: Vec::new(),
+            languages: Vec::new(),
+            problem: Some(self.error.to_string()),
+        }
+    }
+}
+
+/// Another package already has this one's identifier or one of its commands.
+fn conflict<'a>(
+    package: &PluginPackage,
+    others: impl IntoIterator<Item = &'a PluginPackage>,
+) -> Option<PluginError> {
+    others.into_iter().find_map(|other| {
+        if other.manifest.id == package.manifest.id {
+            return Some(PluginError::DuplicatePlugin(package.manifest.id.clone()));
+        }
+        let commands = &other.manifest.contributes.commands;
+        package
+            .manifest
+            .contributes
+            .commands
+            .iter()
+            .find(|command| {
+                commands
+                    .iter()
+                    .any(|taken| taken.command == command.command)
+            })
+            .map(|command| PluginError::DuplicateCommand(command.command.clone()))
+    })
 }
 
 fn validate_language_id(value: &str) -> Result<(), PluginError> {
@@ -1715,7 +1806,7 @@ mod tests {
     }
 
     #[test]
-    fn catalog_rejects_cross_plugin_command_collisions() {
+    fn catalog_leaves_out_cross_plugin_command_collisions() {
         let root = tempfile::tempdir().expect("root");
         let packages = root.path().join("plugins");
         let first = packages.join("first");
@@ -1732,11 +1823,56 @@ mod tests {
         fs::write(second.join("plugin.json"), second_manifest).expect("second collision");
         let catalog = PluginCatalog::new(packages, root.path().join("grants.json"));
 
+        let packages = catalog.packages().expect("packages");
+        assert_eq!(packages.len(), 1);
+        assert_eq!(packages[0].manifest.id, "nulis.example");
+        let listed = catalog.list().expect("list");
+        assert_eq!(listed[1].id, "second");
+        let problem = listed[1].problem.as_deref().expect("problem");
+        assert!(problem.contains("nulis.example.hello.hello"), "{problem}");
+        // Such a package is refused before it is installed.
+        let clean = root.path().join("clean");
+        let source = root.path().join("plugins/second");
+        let catalog = PluginCatalog::new(clean, root.path().join("grants.json"));
+        catalog
+            .install(&root.path().join("plugins/first"))
+            .expect("install");
         assert!(matches!(
-            catalog.packages(),
-            Err(PluginError::DuplicateCommand(command))
-                if command == "nulis.example.hello.hello"
+            catalog.install(&source),
+            Err(PluginError::DuplicateCommand(_))
         ));
+    }
+
+    #[test]
+    fn an_unusable_package_blocks_no_other_and_can_be_uninstalled() {
+        let root = tempfile::tempdir().expect("root");
+        let source = root.path().join("source");
+        write_package(&source, "function activate() {}");
+        let installed = root.path().join("installed");
+        let outdated = installed.join("old.plugin");
+        write_package(&outdated, "function activate() {}");
+        let manifest = fs::read_to_string(outdated.join("plugin.json"))
+            .expect("manifest")
+            .replace(">=0.1.0", "<0.1.0");
+        fs::write(outdated.join("plugin.json"), manifest).expect("outdated");
+        fs::create_dir_all(installed.join("Not an ID")).expect("empty folder");
+        let catalog = PluginCatalog::new(installed.clone(), root.path().join("grants.json"));
+
+        catalog.install(&source).expect("install");
+        let listed = catalog.list().expect("list");
+        let ids = listed.iter().map(|plugin| plugin.id.as_str());
+        assert_eq!(
+            ids.collect::<Vec<_>>(),
+            ["nulis.example", "Not an ID", "old.plugin"]
+        );
+        assert!(listed[0].problem.is_none());
+        assert!(listed[1].problem.is_some() && listed[2].problem.is_some());
+        assert!(!catalog.uninstall("../source").expect("only listed folders"));
+        assert!(source.exists());
+        for id in ["old.plugin", "Not an ID", "nulis.example"] {
+            assert!(catalog.uninstall(id).expect("uninstall"), "{id}");
+        }
+        assert_eq!(fs::read_dir(&installed).expect("installed").count(), 0);
     }
 
     fn declarative_manifest() -> serde_json::Value {

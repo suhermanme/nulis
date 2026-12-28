@@ -115,8 +115,10 @@ where
             .persist_noclobber(destination)
             .map_err(|error| SaveError::Io(error.error))?
     };
-    persisted.sync_all()?;
-    sync_directory(parent)?;
+    // The new content is synced and in place: a folder that cannot be synced
+    // (one that may not be listed, some network disks) is not a failed save.
+    let _ = persisted.sync_all();
+    let _ = sync_directory(parent);
     fingerprint(destination)?.ok_or(SaveError::ReplacementMissing)
 }
 
@@ -167,6 +169,13 @@ fn read_attribute(
         }
     }
     false
+}
+
+/// Whether saving to `path` rewrites the file in place because it has other
+/// hard links.
+#[must_use]
+pub fn is_rewritten_in_place(path: &Path) -> bool {
+    open_hard_linked(path).is_ok_and(|linked| linked.is_some())
 }
 
 /// The file, open for writing, when it has more than one name. One that may
@@ -406,6 +415,28 @@ mod tests {
             Ok(text.len() as u64)
         })
         .expect("save");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cannot_be_listed_does_not_fail_a_finished_save() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = tempfile::tempdir().expect("root");
+        let folder = root.path().join("drop box");
+        fs::create_dir(&folder).expect("folder");
+        let path = folder.join("a.txt");
+        fs::write(&path, "old").expect("file");
+        let before = fingerprint(&path).expect("fingerprint");
+        // Files can be written here, but the folder cannot be opened to sync it.
+        let mode = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode));
+        mode(0o300).expect("restrict");
+        let saved = save_atomic(&path, before.as_ref(), |file| {
+            io::Write::write_all(file, b"new")?;
+            Ok(3)
+        });
+        mode(0o700).expect("restore");
+        saved.expect("saved");
+        assert_eq!(fs::read(&path).expect("read"), b"new");
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]

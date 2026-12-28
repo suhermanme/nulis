@@ -95,6 +95,8 @@ impl DocumentManager {
             .map_err(|_| EditorError::StateUnavailable)?;
         let mut changes = sessions
             .iter()
+            // A file being saved is changing because of Nulis itself.
+            .filter(|(_, session)| !session.document.is_saving())
             .filter_map(|(id, session)| {
                 let path = session.source_path.as_ref()?;
                 // None once a removed file was kept: it is news if it comes back.
@@ -141,6 +143,9 @@ impl DocumentManager {
         let session = sessions
             .get_mut(document_id)
             .ok_or_else(|| EditorError::UnknownDocument(document_id.clone()))?;
+        if session.document.is_saving() {
+            return Err(EditorError::Saving);
+        }
         let path = session
             .source_path
             .clone()
@@ -201,6 +206,10 @@ impl DocumentManager {
             let _ = fs::remove_file(&opened.additions_path);
             return Err(EditorError::UnknownDocument(document_id.clone()));
         };
+        if session.document.is_saving() {
+            let _ = fs::remove_file(&opened.additions_path);
+            return Err(EditorError::Saving);
+        }
         // Never reuse a revision: the reloaded text is a new revision of this document.
         let revision = session.document.table().revision().wrapping_add(1);
         let len = opened.document.table().len();
@@ -437,6 +446,46 @@ mod tests {
             manager.keep_external_version(&id).expect("keep");
         }
         assert_eq!(stamps.len(), 2);
+    }
+
+    #[test]
+    fn undoing_to_the_saved_text_leaves_nothing_to_recover() {
+        let root = tempfile::tempdir().expect("root");
+        let path = root.path().join("notes.txt");
+        fs::write(&path, "text").expect("file");
+        let sessions = root.path().join("sessions");
+        let manager = DocumentManager::new(sessions.clone());
+        let opened = manager.open_file(&path).expect("open");
+        let id = &opened.document_id;
+        manager
+            .insert_text(id, opened.revision, "my ", false)
+            .expect("edit");
+        manager.checkpoint_recovery(id).expect("checkpoint");
+        assert_eq!(manager.recovery_candidates().expect("list").len(), 1);
+        let undone = manager.undo(id).expect("undo");
+        assert!(!undone.dirty && undone.recovery_id.is_none());
+        assert_eq!(manager.recovery_candidates().expect("list"), vec![]);
+        // Redo makes the edit unsaved again, and it can be checkpointed again.
+        assert!(manager.redo(id).expect("redo").dirty);
+        manager.checkpoint_recovery(id).expect("checkpoint");
+        assert_eq!(manager.recovery_candidates().expect("list").len(), 1);
+        manager.close_document(id, true).expect("close");
+
+        // An untitled document keeps its checkpoint, without the undone text.
+        let untitled = manager
+            .create_untitled("Untitled".into(), String::new())
+            .expect("untitled");
+        let id = &untitled.document_id;
+        manager
+            .insert_text(id, untitled.revision, "draft", false)
+            .expect("edit");
+        manager.checkpoint_recovery(id).expect("checkpoint");
+        manager.undo(id).expect("undo");
+        drop(manager);
+        let manager = DocumentManager::new(sessions);
+        let candidates = manager.recovery_candidates().expect("list");
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].byte_len, 0);
     }
 
     #[test]
