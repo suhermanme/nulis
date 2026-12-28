@@ -1,6 +1,6 @@
 # Platform test matrix
 
-What has been verified on each operating system, and how. Update it when a check is run by hand; keep entries to what was actually observed. Last updated 2026-12-29 for Nulis 0.8.0 (Freeze First Line, Markdown opening in View, and the split fix); the 0.7.0 entries are for Tree view and that release build; the 0.5.4 entries are for secondary windows opening without the 1.5 s wait; the 0.5.3 entries are for the Markdown preview remote images and plan 6; the 0.5.2 entries are for the toolbar labels, window cleanup and integrated terminal; the M49 entries are from Nulis 0.5.1; the 0.5.0 entries below are dated 2026-10-24.
+What has been verified on each operating system, and how. Update it when a check is run by hand; keep entries to what was actually observed. Last updated 2026-12-29 for Nulis 0.8.1 (fixes, not yet checked by hand); the 0.8.0 entries are for Freeze First Line, Markdown opening in View, and the split fix; the 0.7.0 entries are for Tree view and that release build; the 0.5.4 entries are for secondary windows opening without the 1.5 s wait; the 0.5.3 entries are for the Markdown preview remote images and plan 6; the 0.5.2 entries are for the toolbar labels, window cleanup and integrated terminal; the M49 entries are from Nulis 0.5.1; the 0.5.0 entries below are dated 2026-10-24.
 
 ## Automated (every push to `main` and every release tag)
 
@@ -67,6 +67,7 @@ Tests that guard platform differences: `contracts.test.ts` (the desktop and core
 | 0.7.0: Tree view for property lists, XML and binary property lists (M56–M59): reading, editing, Show in Raw or Hex, damaged and hostile binary files | yes, by the user on local release builds (2026-12-25; `docs/handover/M56_HANDOVER.md` to `M59_HANDOVER.md`) | not yet | not yet |
 | 0.7.0 release build: About shows 0.7.0, the Help window's links, Tree editing with Undo, Show in Hex | yes, by the user on the local 0.7.0 build (2026-12-26) | not yet | not yet |
 | 0.8.0: no blank window after Split Down; Freeze First Line in a CSV file; Markdown files opening in View | yes, by the user on local builds before the version change (2026-12-29) | not yet | not yet |
+| 0.8.1: Finder tags kept on save; a file opened twice; fast hex input; an unusable plugin listed and uninstalled; other documents usable during a slow save | not yet | not yet | not yet |
 | Screen readers (VoiceOver, NVDA, Orca) | not yet | not yet | not yet |
 
 The checks still to do by hand are listed in `RELEASE.md` under *Manual interaction checks*, and each milestone's handover in `docs/handover/` notes what it did not try by hand.

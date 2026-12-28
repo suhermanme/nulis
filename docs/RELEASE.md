@@ -18,7 +18,7 @@ npm audit --audit-level=high
 cargo audit
 ```
 
-The audit for 0.8.0 (2026-12-29) has zero known vulnerabilities, in Rust and in
+The audit for 0.8.1 (2026-12-29) has zero known vulnerabilities, in Rust and in
 npm. RustSec also reports 13 transitive warnings, which `cargo audit` allows:
 unmaintained `chrono`, `proc-macro-error`, `ttf-parser`, `zbus_names`, `zvariant`
 and `zvariant_derive`; unsound `glib`, `tao` and `tokio`; and yanked versions of

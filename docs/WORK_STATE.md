@@ -2,6 +2,16 @@
 
 What is true of the repository now. The full history, from M00 to 0.5.2, is in [archive/WORK_STATE_HISTORY.md](archive/WORK_STATE_HISTORY.md); progress by milestone is in [IMPLEMENTATION_TRACKER.md](IMPLEMENTATION_TRACKER.md).
 
+## Nulis 0.8.1 (being prepared, 2026-12-29)
+
+Branch `release/0.8.1`, on top of `fix/0.8.1-data-safety` (pull request #56). Fixes only, the twelve problems left over from the audit done for 0.8.0:
+
+- **Saving and editing:** extended attributes and hard links kept (a hard-linked file is rewritten in place, after its new content is synced beside it); one document per file; Save after the edits made before it; checkpoints during non-stop typing, and none left after undoing to the saved text; hex input in order; language server edits; no failed save for a folder that cannot be synced.
+- **Isolation:** unusable plugins are listed instead of failing every command; files are written without holding the lock on all documents (`editor/saving.rs`); terminal input has a thread per session; whole-word search reads whole characters between chunks.
+- **Dependencies:** TypeScript 7.1 for development (pull request #54).
+
+IPC protocol 52, unchanged. None of these fixes has been checked by hand yet. Release notes: [release-notes/v0.8.1.md](release-notes/v0.8.1.md).
+
 ## Nulis 0.8.0 (being prepared, 2026-12-29)
 
 Branch `release/0.8.0`. Since 0.7.0:
