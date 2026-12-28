@@ -66,7 +66,7 @@ Tests that guard platform differences: `contracts.test.ts` (the desktop and core
 | 0.5.3: Markdown preview remote images: placeholder and **Load remote images**, an `https:` image loading, an unreachable one saying so, `http:` never fetched (checked against a local server's request log), Print following the preview; M54 smoke run (typing, split pane, terminal divider and hide/show, Print, Export to PDF, Rename File) | yes, by the user on a release build (2026-10-26; `handover/M52_HANDOVER.md`, `handover/M54_HANDOVER.md`) | not yet | not yet |
 | 0.7.0: Tree view for property lists, XML and binary property lists (M56–M59): reading, editing, Show in Raw or Hex, damaged and hostile binary files | yes, by the user on local release builds (2026-12-25; `docs/handover/M56_HANDOVER.md` to `M59_HANDOVER.md`) | not yet | not yet |
 | 0.7.0 release build: About shows 0.7.0, the Help window's links, Tree editing with Undo, Show in Hex | yes, by the user on the local 0.7.0 build (2026-12-26) | not yet | not yet |
-| 0.8.0: no blank window after Split Down; Freeze First Line in a CSV file; Markdown files opening in View | yes, by the user on local builds before the version change (2026-12-29) | not yet | not yet |
+| 0.8.0: no blank window after Split Down; Freeze First Line in a CSV file; Markdown files opening in View | yes, by the user on local builds that still said 0.7.0 (2026-12-29; published in 0.8.1) | not yet | not yet |
 | 0.8.1: Finder tags kept on save; a file opened twice; fast hex input; an unusable plugin listed and uninstalled; other documents usable during a slow save | not yet | not yet | not yet |
 | Screen readers (VoiceOver, NVDA, Orca) | not yet | not yet | not yet |
 

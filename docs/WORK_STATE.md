@@ -4,7 +4,7 @@ What is true of the repository now. The full history, from M00 to 0.5.2, is in [
 
 ## Nulis 0.8.1 (being prepared, 2026-12-29)
 
-Branch `release/0.8.1`, on top of `fix/0.8.1-data-safety` (pull request #56). Fixes only, the twelve problems left over from the audit done for 0.8.0:
+Branch `release/0.8.1`, on top of `fix/0.8.1-data-safety` (pull request #56). It is published with everything in 0.8.0 below. Its own changes are fixes, the twelve problems left over from the audit done for 0.8.0:
 
 - **Saving and editing:** extended attributes and hard links kept (a hard-linked file is rewritten in place, after its new content is synced beside it); one document per file; Save after the edits made before it; checkpoints during non-stop typing, and none left after undoing to the saved text; hex input in order; language server edits; no failed save for a folder that cannot be synced.
 - **Isolation:** unusable plugins are listed instead of failing every command; files are written without holding the lock on all documents (`editor/saving.rs`); terminal input has a thread per session; whole-word search reads whole characters between chunks.
@@ -12,18 +12,18 @@ Branch `release/0.8.1`, on top of `fix/0.8.1-data-safety` (pull request #56). Fi
 
 IPC protocol 52, unchanged. None of these fixes has been checked by hand yet. Release notes: [release-notes/v0.8.1.md](release-notes/v0.8.1.md).
 
-## Nulis 0.8.0 (being prepared, 2026-12-29)
+To fill in after the release: the tag's commit, the CI run and release run numbers, and the cask's `.dmg` hash.
 
-Branch `release/0.8.0`. Since 0.7.0:
+## Nulis 0.8.0 (not published)
+
+Prepared on 2026-12-29 and merged to `main` (pull request #55), but never tagged: CI got no macOS runner, and the audit's remaining fixes were ready first. The owner chose to publish it as part of 0.8.1. Since 0.7.0:
 
 - **Freeze First Line** for CSV and TSV: line 1 stays at the top while the rest scrolls, off by default and remembered (pull request #48).
 - **Markdown files open in View;** new documents and files over 1 MiB open in Edit, and each pane keeps its mode (pull request #48).
 - **Fixed:** the window went blank when a pane had a fractional height, most often after Split Down, and each pane now has its own error boundary; a key pressed as a document appeared could be dropped (both pull request #46); text scrolled sideways covered the line numbers (pull request #48).
 - **Dependencies:** zbus 5.19.1 for RUSTSEC-2026-0724 (pull request #47), and npm minor and patch updates (pull request #36).
 
-IPC protocol 52, unchanged. The owner checked the split fix, Freeze First Line and Markdown opening in View by hand on macOS on 2026-12-29, on local builds that still said 0.7.0. Release notes: [release-notes/v0.8.0.md](release-notes/v0.8.0.md).
-
-To fill in after the release: the tag's commit, the CI run and release run numbers, and the cask's `.dmg` hash.
+IPC protocol 52, unchanged. The owner checked the split fix, Freeze First Line and Markdown opening in View by hand on macOS on 2026-12-29, on local builds that still said 0.7.0.
 
 ## Nulis 0.7.0 (2026-12-26)
 
