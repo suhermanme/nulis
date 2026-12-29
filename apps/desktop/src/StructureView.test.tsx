@@ -1100,7 +1100,11 @@ test("Undo, Redo, Duplicate, Delete, Add and a value edit keep the right row sel
     const input = await screen.findByRole("textbox", { name: "Value" });
     fireEvent.change(input, { target: { value: "B" } });
     fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(paneSelection(1)).toBe("1 "), { timeout: 3_000 });
+    // The open editor also reads as "1 ", so wait until the new value is on show.
+    await waitFor(() => {
+      expect(screen.queryByRole("textbox", { name: "Value" })).toBeNull();
+      expect(paneSelection(1)).toBe("1 ");
+    }, { timeout: 3_000 });
     await settle("2 c-2000", "1 ");
     // Add after it there: the new item's value is edited; Escape leaves it empty.
     pressIn(1, "Enter", { metaKey: true });
