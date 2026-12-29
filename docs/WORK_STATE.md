@@ -12,7 +12,7 @@ Tag `v0.8.1` on `c15e50e`, the merge of pull request #57 (`release/0.8.1`), whic
 
 IPC protocol 52, unchanged. None of these fixes has been checked by hand yet. Release notes: [release-notes/v0.8.1.md](release-notes/v0.8.1.md).
 
-CI run 52405725975 on `4eece51`, the pull request's head, passed all 14 checks; `c15e50e` has the same files. Release run 52411481181 built, installed, started and published the universal `.dmg`, the Windows installer, the `.deb`, the `.rpm` and `SHA256SUMS.txt`. `Casks/nulis.rb` pins the published 0.8.1 `.dmg` (`d0aa0058…`, checked against a fresh download).
+CI run 52405725975 on `4eece51`, the pull request's head, passed all 14 checks; `c15e50e` has the same files. Release run 52411481181 built, installed, started and published the universal `.dmg`, the Windows installer, the `.deb`, the `.rpm` and `SHA256SUMS.txt`. `Casks/nulis.rb` pins the published 0.8.1 `.dmg` (`d0aa0058…`, checked against a fresh download); it reached `main` through pull request #58, and the online cask audit passed on 2026-12-29.
 
 ## Nulis 0.8.0 (not published)
 
@@ -66,7 +66,7 @@ Tag `v0.5.2`: the integrated terminal (resizable panel, the editor's font, a cur
 
 ## Open
 
-- **Owner's checks:** the Windows and Linux checks in [PLATFORM_MATRIX.md](PLATFORM_MATRIX.md), including Tree in 0.7.0 and Freeze First Line and the fixes in 0.8.1; the 0.8.1 fixes on macOS; and the online cask audit of 0.8.1. (The online cask audit of 0.7.0 from a local tap passed.)
+- **Owner's checks:** the Windows and Linux checks in [PLATFORM_MATRIX.md](PLATFORM_MATRIX.md), including Tree in 0.7.0 and Freeze First Line and the fixes in 0.8.1, and the 0.8.1 fixes on macOS.
 
 ## Verifying a change
 
