@@ -74,7 +74,7 @@ const EDITOR_ACTION_IDS = Object.keys(EDITOR_ACTIONS) as Array<keyof typeof EDIT
 export const WORKBENCH_ACTIONS = [
   "workbench.toggleSidebar", "workbench.toggleSplit", "workbench.toggleEditorMode",
   "workbench.splitRight", "workbench.splitDown", "workbench.closeFile", "workbench.closeTab", "workbench.openSettings",
-  "workbench.openHelp",
+  "workbench.openHelp", "help.showErrorLog",
   "workbench.nextTab", "workbench.previousTab", "workbench.moveTabLeft", "workbench.moveTabRight",
   "view.toggleLineChangeIndicators",
   "file.saveAll", "file.closeAll", "file.openRecent", "file.clearRecent", "file.rename", "file.revealInPlaces",

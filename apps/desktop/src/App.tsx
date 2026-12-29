@@ -65,6 +65,7 @@ import { tabActions } from "./tabActions";
 import { AboutDialog, ProductCopy, ProductFacts } from "./AboutDialog";
 import { LargeExportDialog, usePdfExport } from "./usePdfExport";
 import { errorMessage } from "./errors";
+import { errorLogPath } from "./errorReports";
 import { WorkTabs } from "./EditorLayout";
 import { FileExplorer, loadExplorerTab, saveExplorerTab, type ExplorerTab } from "./FileExplorer";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
@@ -912,6 +913,17 @@ export function App() {
     }
   };
 
+  /** Opens the local error log like any other file, for reading it or attaching it to a report. */
+  const showErrorLog = async () => {
+    try {
+      const path = await errorLogPath();
+      if (path) await openPath(path);
+      else setStatus("No errors have been logged");
+    } catch (error: unknown) {
+      setStatus(errorMessage(error, "Could not open the error log"));
+    }
+  };
+
   /** Saves every document with unsaved changes; untitled ones ask where to save. */
   const saveAll = async () => {
     const dirty = documents.filter((document) => document.dirty);
@@ -1402,6 +1414,7 @@ export function App() {
     "workbench.closeTab": () => { const tab = currentTab(); if (tab) closeTab(tab.id); },
     "workbench.openSettings": openSettings,
     "workbench.openHelp": () => openHelp(),
+    "help.showErrorLog": showErrorLog,
     "workbench.nextTab": () => cycleTab(1),
     "workbench.previousTab": () => cycleTab(-1),
     "workbench.moveTabLeft": () => shiftTab(-1),
@@ -1784,6 +1797,7 @@ export function App() {
   ];
   const helpMenu: MenuItem[] = [
     { label: "Nulis Help", shortcut: "F1", onSelect: () => runById("workbench.openHelp") },
+    { label: "Show Error Log", onSelect: () => runById("help.showErrorLog") },
     { kind: "separator" },
     { label: "About Nulis", onSelect: () => runById("app.about") },
   ];

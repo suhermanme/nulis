@@ -1,7 +1,10 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import type { DocumentSummary, WorkbenchSession } from "./contracts";
 import { documentTab } from "./layout";
-import { restoredLayout, sessionToSave } from "./session";
+import { executeCommand } from "./ipc";
+import { reopenSessionDocuments, restoredLayout, sessionToSave } from "./session";
+
+vi.mock("./ipc", () => ({ executeCommand: vi.fn() }));
 
 const doc = (documentId: string, extra: Partial<DocumentSummary> = {}): DocumentSummary => ({
   documentId, name: documentId, byteLen: "0", revision: "0", encoding: "utf8", ...extra,
@@ -101,4 +104,22 @@ test("a binary property list is saved as hex and restored by its structure mode 
   }), [bplist], resolved);
   expect(layout.viewModes).toEqual({ p: "hex" });
   expect(layout.structureModes).toEqual({});
+});
+
+test("drawing the window again shows the documents the core has open, unsaved ones included", async () => {
+  const notes = doc("a", { sourcePath: "/notes/a.md", dirty: true });
+  const untitled = doc("b", { name: "Untitled 1", recoveryId: "document-x", dirty: true });
+  // Opened after the session was last saved.
+  const newest = doc("c", { name: "Untitled 2", recoveryId: "document-y" });
+  vi.mocked(executeCommand).mockImplementation(async (request) => (
+    request.id === "editor.summaries" ? [notes, untitled, newest] : notes) as never);
+
+  const { reopened, resolved } = await reopenSessionDocuments(saved({
+    documents: ["path:/notes/a.md", "recovery:document-x", "recovery:document-gone"],
+  }));
+
+  expect(reopened).toEqual([notes, untitled, newest]);
+  expect(resolved.get("recovery:document-x")).toBe("b");
+  // One that is not open keeps its place until its checkpoint is restored.
+  expect(resolved.get("recovery:document-gone")).toMatch(/document-gone$/);
 });

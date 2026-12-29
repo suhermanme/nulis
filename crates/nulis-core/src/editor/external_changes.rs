@@ -457,18 +457,23 @@ mod tests {
         let manager = DocumentManager::new(sessions.clone());
         let opened = manager.open_file(&path).expect("open");
         let id = &opened.document_id;
+        let offered_next_time = || {
+            DocumentManager::new(sessions.clone())
+                .recovery_candidates()
+                .expect("list")
+        };
         manager
             .insert_text(id, opened.revision, "my ", false)
             .expect("edit");
         manager.checkpoint_recovery(id).expect("checkpoint");
-        assert_eq!(manager.recovery_candidates().expect("list").len(), 1);
+        assert_eq!(offered_next_time().len(), 1);
         let undone = manager.undo(id).expect("undo");
         assert!(!undone.dirty && undone.recovery_id.is_none());
-        assert_eq!(manager.recovery_candidates().expect("list"), vec![]);
+        assert_eq!(offered_next_time(), vec![]);
         // Redo makes the edit unsaved again, and it can be checkpointed again.
         assert!(manager.redo(id).expect("redo").dirty);
         manager.checkpoint_recovery(id).expect("checkpoint");
-        assert_eq!(manager.recovery_candidates().expect("list").len(), 1);
+        assert_eq!(offered_next_time().len(), 1);
         manager.close_document(id, true).expect("close");
 
         // An untitled document keeps its checkpoint, without the undone text.

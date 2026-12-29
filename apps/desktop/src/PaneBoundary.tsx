@@ -1,4 +1,5 @@
-import { Component, type ReactNode } from "react";
+import { Component, type ErrorInfo, type ReactNode } from "react";
+import { reportError } from "./errorReports";
 
 /**
  * Keeps a view that fails to draw inside its own pane. Without it React
@@ -9,6 +10,10 @@ export class PaneBoundary extends Component<{ children: ReactNode }, { error: Er
 
   static getDerivedStateFromError(error: unknown) {
     return { error: error instanceof Error ? error : new Error(String(error)) };
+  }
+
+  componentDidCatch(error: unknown, info: ErrorInfo) {
+    reportError(error, info.componentStack);
   }
 
   render() {

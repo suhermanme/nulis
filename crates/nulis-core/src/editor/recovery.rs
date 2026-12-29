@@ -145,6 +145,7 @@ impl DocumentManager {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(EditorError::io(&error)),
         };
+        let open = self.open_recovery_ids()?;
         let mut candidates = Vec::new();
         for entry in entries.take(MAX_RECOVERY_DIRECTORY_ENTRIES) {
             let entry = entry.map_err(|error| EditorError::io(&error))?;
@@ -156,6 +157,9 @@ impl DocumentManager {
             else {
                 continue;
             };
+            if open.contains(&id) {
+                continue;
+            }
             if let Ok(record) = self.load_recovery_record(&id) {
                 let source_changed = fingerprint(record.bytes_path()).ok().flatten()
                     != Some(record.source_fingerprint.clone());
@@ -177,11 +181,27 @@ impl DocumentManager {
         Ok(candidates)
     }
 
+    /// Checkpoints that belong to documents open now. They are not left over
+    /// from an earlier session, and a second document must never share the
+    /// edit store of an open one.
+    fn open_recovery_ids(&self) -> Result<BTreeSet<String>, EditorError> {
+        Ok(self
+            .sessions
+            .lock()
+            .map_err(|_| EditorError::StateUnavailable)?
+            .values()
+            .filter_map(|session| session.recovery_id.clone())
+            .collect())
+    }
+
     /// Restores one validated checkpoint into an editable document.
     ///
     /// # Errors
     /// Returns an error for an invalid checkpoint, changed source, or missing append store.
     pub fn restore_recovery(&self, recovery_id: &str) -> Result<DocumentSummary, EditorError> {
+        if self.open_recovery_ids()?.contains(recovery_id) {
+            return Err(EditorError::Recovery("the document is already open".into()));
+        }
         let record = self.load_recovery_record(recovery_id)?;
         let own = record.untitled || record.kept_source.is_some();
         let bytes_path = record.bytes_path();
@@ -276,6 +296,9 @@ impl DocumentManager {
     /// # Errors
     /// Returns an error for an invalid identifier or filesystem failure.
     pub fn discard_recovery(&self, recovery_id: &str) -> Result<(), EditorError> {
+        if self.open_recovery_ids()?.contains(recovery_id) {
+            return Err(EditorError::Recovery("the document is open".into()));
+        }
         let record = self.load_recovery_record(recovery_id)?;
         remove_if_present(&recovery_manifest_path(&self.session_root, recovery_id))?;
         remove_if_present(&record.additions_path)?;
@@ -493,6 +516,21 @@ mod tests {
         let manager = DocumentManager::new(sessions);
         let restored = manager.restore_recovery(&recovery_id).expect("restore");
         assert_eq!(text(&manager, &restored.document_id), "012");
+    }
+
+    #[test]
+    fn a_checkpoint_of_an_open_document_is_not_offered_or_touched() {
+        let root = tempfile::tempdir().expect("root");
+        let manager = DocumentManager::new(root.path().join("sessions"));
+        let created = manager
+            .create_untitled("Untitled 1".into(), "draft".into())
+            .expect("new");
+        manager.checkpoint_unsaved();
+        let id = created.recovery_id.expect("id");
+        assert_eq!(manager.recovery_candidates().expect("list"), vec![]);
+        assert!(manager.restore_recovery(&id).is_err());
+        assert!(manager.discard_recovery(&id).is_err());
+        assert_eq!(text(&manager, &created.document_id), "draft");
     }
 
     #[test]

@@ -1,3 +1,6 @@
+mod error_log;
+
+use error_log::ErrorLog;
 use nulis_core::{
     ApplicationInfo, CommandContext, CommandDescriptor, CommandError, DocumentId,
     DocumentMapSnapshot, EditorError, HexViewportRequest, HexViewportSnapshot,
@@ -90,6 +93,8 @@ const PRINT_MIN_SIZE: (u32, u32) = (520, 420);
 const OPEN_SETTINGS_MENU_ID: &str = "workbench.openSettings";
 const ABOUT_MENU_ID: &str = "app.about";
 const HELP_MENU_ID: &str = "workbench.openHelp";
+/// The Help menu entries between Nulis Help and About.
+const HELP_MENU_COMMANDS: &[(&str, &str)] = &[("help.showErrorLog", "Show Error Log")];
 const CUSTOMIZATION_CHANGED_EVENT: &str = "nulis://customization-changed";
 const APPEARANCE_PREVIEW_EVENT: &str = "nulis://appearance-preview";
 const MAX_APPEARANCE_PREVIEW_BYTES: usize = 4096;
@@ -886,6 +891,7 @@ fn add_command_menus(app: &tauri::AppHandle, menu: &Menu<tauri::Wry>) -> tauri::
             .accelerator("F1")
             .build(app)?,
     )?;
+    append_commands(app, &help, HELP_MENU_COMMANDS)?;
     help.append(&PredefinedMenuItem::separator(app)?)?;
     help.append(&MenuItemBuilder::with_id(ABOUT_MENU_ID, "About Nulis").build(app)?)?;
     Ok(())
@@ -1318,6 +1324,20 @@ fn window_ready(window: tauri::WebviewWindow) -> Result<(), String> {
     }
     reveal(&window);
     Ok(())
+}
+
+/// Records an unexpected error of a window's page in the local error log.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri extracts State and WebviewWindow by value.
+fn log_error(log: State<'_, ErrorLog>, window: tauri::WebviewWindow, detail: String) {
+    log.record(&format!("{} window", window.label()), &detail);
+}
+
+/// The error log to open in the editor; none while nothing has been logged.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri extracts State by value.
+fn error_log_path(log: State<'_, ErrorLog>) -> Option<String> {
+    log.path().map(|path| path.display().to_string())
 }
 
 // Async so the window is built off the main thread (see open_settings_window).
@@ -2057,6 +2077,12 @@ pub fn run() {
         })
         .on_window_event(handle_window_event)
         .setup(|app| {
+            let log = ErrorLog::new(
+                app.path().app_log_dir()?,
+                app.path().home_dir().ok().as_deref(),
+            );
+            log.record_panics();
+            app.manage(log);
             let session_root = app.path().app_data_dir()?.join("sessions");
             app.manage(NulisCore::with_session_root(session_root));
             app.manage(SettingsFrame::default());
@@ -2097,6 +2123,8 @@ pub fn run() {
             close_find_window,
             fit_find_window,
             window_ready,
+            log_error,
+            error_log_path,
             find_message,
             take_launch_paths,
             settings_preview,
