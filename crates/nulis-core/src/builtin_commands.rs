@@ -388,6 +388,7 @@ pub(super) const WORKBENCH_ACTIONS: &[(&str, &str, &str)] = &[
     ("workbench.closeTab", "Close Tab", "View"),
     ("workbench.openSettings", "Settings…", "Application"),
     ("workbench.openHelp", "Nulis Help", "Help"),
+    ("help.checkForUpdates", "Check for Updates", "Help"),
     ("help.showErrorLog", "Show Error Log", "Help"),
     ("workbench.nextTab", "Next Tab", "View"),
     ("workbench.previousTab", "Previous Tab", "View"),

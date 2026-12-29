@@ -627,6 +627,12 @@ export function remoteImagePolicyOf(values: Record<string, unknown> | undefined)
   return REMOTE_IMAGE_POLICIES.find((policy) => policy === value) ?? DEFAULT_REMOTE_IMAGE_POLICY;
 }
 
+/** `updates.checkAtStartup`: whether Nulis asks GitHub once a day for a newer version. Off unless switched on. */
+export function checksForUpdatesAtStartup(values: Record<string, unknown> | undefined): boolean {
+  const updates = values?.updates;
+  return typeof updates === "object" && updates !== null && (updates as { checkAtStartup?: unknown }).checkAtStartup === true;
+}
+
 export interface ValidationReport {
   valid: boolean;
   message: string;

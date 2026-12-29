@@ -36,7 +36,7 @@ import type {
   WorkspaceDirectory,
   WorkspaceSummary,
 } from "./contracts";
-import { DEFAULT_REMOTE_IMAGE_POLICY, DEFAULT_SUGGEST_SETTINGS, remoteImagePolicyOf, suggestSettingsOf } from "./contracts";
+import { checksForUpdatesAtStartup, DEFAULT_REMOTE_IMAGE_POLICY, DEFAULT_SUGGEST_SETTINGS, remoteImagePolicyOf, suggestSettingsOf } from "./contracts";
 import { remoteImagesAllowed } from "./MarkdownPreview";
 import { EditorViewport } from "./EditorViewport";
 import { HexViewport } from "./HexViewport";
@@ -66,6 +66,7 @@ import { AboutDialog, ProductCopy, ProductFacts } from "./AboutDialog";
 import { LargeExportDialog, usePdfExport } from "./usePdfExport";
 import { errorMessage } from "./errors";
 import { errorLogPath } from "./errorReports";
+import { useUpdateNotice } from "./updates";
 import { WorkTabs } from "./EditorLayout";
 import { FileExplorer, loadExplorerTab, saveExplorerTab, type ExplorerTab } from "./FileExplorer";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
@@ -173,15 +174,18 @@ export function App() {
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
   const [suggestSettings, setSuggestSettings] = useState<SuggestSettings>(DEFAULT_SUGGEST_SETTINGS);
   const [remoteImagePolicy, setRemoteImagePolicy] = useState<RemoteImagePolicy>(DEFAULT_REMOTE_IMAGE_POLICY);
-  /** Reads `editor.suggest` and `markdown.preview.remoteImages` from settings.json; defaults when it cannot. */
+  const [updateChecks, setUpdateChecks] = useState(false);
+  /** Reads `editor.suggest`, `markdown.preview.remoteImages` and `updates.checkAtStartup` from settings.json; defaults when it cannot. */
   const loadSuggestSettings = useCallback(async () => {
     try {
       const state = await executeCommand<SettingsState | null>({ id: "settings.state", context: { windowId: "main" }, arguments: {} });
       setSuggestSettings(suggestSettingsOf(state?.document.values));
       setRemoteImagePolicy(remoteImagePolicyOf(state?.document.values));
+      setUpdateChecks(checksForUpdatesAtStartup(state?.document.values));
     } catch {
       setSuggestSettings(DEFAULT_SUGGEST_SETTINGS);
       setRemoteImagePolicy(DEFAULT_REMOTE_IMAGE_POLICY);
+      setUpdateChecks(false);
     }
   }, []);
   useEffect(() => { void loadSuggestSettings(); }, [loadSuggestSettings]);
@@ -257,6 +261,7 @@ export function App() {
   const [busyDecision, setBusyDecision] = useState(false);
   const [closeFlow, setCloseFlow] = useState<CloseFlow>(null);
   const [status, setStatus] = useState("Connecting to the Nulis core…");
+  const updates = useUpdateNotice({ version: info?.version, checkAtStartup: updateChecks, setStatus });
   const [printSettings, setPrintSettings] = useState<PrintSettings>(loadPrintSettings);
   const [pageSetupOpen, setPageSetupOpen] = useState(false);
   /** The document whose Markdown preview is showing in the active pane. */
@@ -1415,6 +1420,7 @@ export function App() {
     "workbench.openSettings": openSettings,
     "workbench.openHelp": () => openHelp(),
     "help.showErrorLog": showErrorLog,
+    "help.checkForUpdates": updates.checkNow,
     "workbench.nextTab": () => cycleTab(1),
     "workbench.previousTab": () => cycleTab(-1),
     "workbench.moveTabLeft": () => shiftTab(-1),
@@ -1797,6 +1803,7 @@ export function App() {
   ];
   const helpMenu: MenuItem[] = [
     { label: "Nulis Help", shortcut: "F1", onSelect: () => runById("workbench.openHelp") },
+    { label: "Check for Updates", onSelect: () => runById("help.checkForUpdates") },
     { label: "Show Error Log", onSelect: () => runById("help.showErrorLog") },
     { kind: "separator" },
     { label: "About Nulis", onSelect: () => runById("app.about") },
@@ -2058,6 +2065,8 @@ export function App() {
           : "Size in bytes, and the characters, words, and lines in the document"}>
           {sizeLabel(activeDocument.byteLen, activeCount)}</span> : null}
         <span>{info ? `${info.productName} ${info.version}` : "Core pending"}</span>
+        {updates.available ? <button type="button" className="status-button" title="Open the download page in your browser"
+          onClick={updates.openDownloads}>Nulis {updates.available} is available</button> : null}
         {viewOptions.zoom !== 100 ? <button type="button" className="status-button" title="Editor zoom — click to reset to 100%"
           aria-label={`Zoom ${viewOptions.zoom}%. Reset zoom`} onClick={() => runById("view.zoomReset")}>{viewOptions.zoom}%</button> : null}
         <span>{encodingLabel(activeDocument)}</span>

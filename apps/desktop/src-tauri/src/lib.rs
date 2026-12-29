@@ -94,7 +94,12 @@ const OPEN_SETTINGS_MENU_ID: &str = "workbench.openSettings";
 const ABOUT_MENU_ID: &str = "app.about";
 const HELP_MENU_ID: &str = "workbench.openHelp";
 /// The Help menu entries between Nulis Help and About.
-const HELP_MENU_COMMANDS: &[(&str, &str)] = &[("help.showErrorLog", "Show Error Log")];
+const HELP_MENU_COMMANDS: &[(&str, &str)] = &[
+    ("help.checkForUpdates", "Check for Updates"),
+    ("help.showErrorLog", "Show Error Log"),
+];
+/// The one web page Nulis opens in the browser.
+const DOWNLOAD_PAGE: &str = "https://github.com/suhermanme/nulis/releases/latest";
 const CUSTOMIZATION_CHANGED_EVENT: &str = "nulis://customization-changed";
 const APPEARANCE_PREVIEW_EVENT: &str = "nulis://appearance-preview";
 const MAX_APPEARANCE_PREVIEW_BYTES: usize = 4096;
@@ -1333,6 +1338,24 @@ fn log_error(log: State<'_, ErrorLog>, window: tauri::WebviewWindow, detail: Str
     log.record(&format!("{} window", window.label()), &detail);
 }
 
+/// Shows the page of the latest release in the default browser. The page
+/// cannot choose the address.
+#[tauri::command]
+fn open_download_page() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let opener = "/usr/bin/open";
+    #[cfg(target_os = "windows")]
+    let opener = "explorer.exe";
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let opener = "xdg-open";
+    let mut started = std::process::Command::new(opener)
+        .arg(DOWNLOAD_PAGE)
+        .spawn()
+        .map_err(|error| format!("Could not open {DOWNLOAD_PAGE}: {error}"))?;
+    std::thread::spawn(move || started.wait());
+    Ok(())
+}
+
 /// The error log to open in the editor; none while nothing has been logged.
 #[tauri::command]
 #[allow(clippy::needless_pass_by_value)] // Tauri extracts State by value.
@@ -2125,6 +2148,7 @@ pub fn run() {
             window_ready,
             log_error,
             error_log_path,
+            open_download_page,
             find_message,
             take_launch_paths,
             settings_preview,
