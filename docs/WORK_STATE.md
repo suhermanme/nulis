@@ -9,7 +9,7 @@ What is true of the repository now. The full history, from M00 to 0.5.2, is in [
 - **New versions:** **Help ▸ Check for Updates**, and an optional daily check at startup, off by default. Notice only; an updater would need signing.
 - **UTF-16 files** with a byte order mark open as text and are saved as UTF-16 (ADR-0028).
 
-IPC protocol **53** (`DocumentSummary.fileEncoding`). Not yet tried by hand in the built app, on any system.
+IPC protocol **53** (`DocumentSummary.fileEncoding`). The owner checked a local build of `b542260` by hand on macOS on 2026-12-29: UTF-16 files, Check for Updates and its setting, Show Error Log with nothing logged, and both splits all behaved as expected. Only automated tests cover **Reload Window**, an error log with entries, and the notice of a newer version, because none of them could be brought about by hand.
 
 ## Nulis 0.8.1 (2026-12-29)
 
