@@ -31,7 +31,7 @@ Legend: `[ ]` not started, `[~]` partial, `[x]` complete. “Complete” require
 - [x] Caret keys, forward delete, Select All, and line commands (smart Home/End, document start/end, Delete, select/delete/duplicate/move line, delete to line start/end, open line below; one undo step each, multi-caret aware) with an editor right-click menu (M20), in the palette and the native Edit menu
 - [x] Multi-caret and multi-selection (bounded core fan-out, per-caret navigation, Alt-click creation, rendering, clipboard, and one-action undo/redo)
 - [x] Column/block editing (constant-size core rectangle, bounded line-local operations, virtual-space insert, row-distributed paste, and Alt-Shift drag)
-- [~] Encoding detection and conversion (lossless UTF-8 and Windows-1252 override/editing controls with source-byte mappings; automatic detection and broader conversion remain)
+- [~] Encoding detection and conversion (lossless UTF-8 and Windows-1252 override/editing controls with source-byte mappings; UTF-16 with a byte order mark is detected, edited as text and saved as UTF-16; other detection and conversion remain)
 - [~] File change detection and recovery (fingerprints, dirty-close decisions, durable local/untitled checkpoints, and startup recovery choices work; M23: open files changed or removed by other programs are detected on focus and every 3 s with Reload / Keep Mine prompts, and File ▸ Reload from Disk; versions cannot be merged, and remote documents are not checked)
 
 ## Search and languages

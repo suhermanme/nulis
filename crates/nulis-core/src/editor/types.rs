@@ -63,6 +63,9 @@ pub struct DocumentSummary {
     #[serde(with = "decimal_u64")]
     pub revision: u64,
     pub encoding: TextEncoding,
+    /// Set for a file that is not stored as the bytes the editor works on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_encoding: Option<super::FileEncoding>,
     pub dirty: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_path: Option<String>,

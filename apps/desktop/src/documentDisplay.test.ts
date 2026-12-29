@@ -8,6 +8,13 @@ const doc = (kind?: StructureKind): DocumentSummary => ({
   ...(kind === "bplist" ? { binaryFormat: "binary property list", readOnly: true } : {}),
 });
 
+test("a UTF-16 file never shows Hex, whatever was chosen or saved", () => {
+  const wide: DocumentSummary = { ...doc(), fileEncoding: "utf16Le" };
+  expect(displayOf(wide, "hex", null)).toBe("text");
+  expect(displayOf({ ...doc("xml"), fileEncoding: "utf16Be" }, "hex", "tree")).toBe("tree");
+  expect(restoredModes(wide, "hex", undefined)).toEqual({ viewMode: "text" });
+});
+
 test("a pane shows Tree, text or Hex by the kind of document", () => {
   // Property list and XML: Hex when asked, else Tree or Raw text.
   for (const kind of ["plist", "xml"] as const) {

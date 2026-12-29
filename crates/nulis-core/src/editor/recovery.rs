@@ -4,7 +4,7 @@
 use super::{
     external_changes::{keep_source_bytes, KEPT_EXTENSION},
     indentation, remove_if_present, summary, ChangeTracker, DocumentId, DocumentManager,
-    DocumentSummary, EditorError, EditorSession, RecoveryCandidate, Selection,
+    DocumentSummary, EditorError, EditorSession, FileEncoding, RecoveryCandidate, Selection,
     SparseNavigationIndex, TextEncoding, DEFAULT_HISTORY_BUDGET,
 };
 use nulis_document::{Document, PieceTable, PieceTableSnapshot};
@@ -86,6 +86,7 @@ impl DocumentManager {
                 .is_clean()
                 .then(|| session.document.table().revision()),
             encoding: session.encoding,
+            file_encoding: session.file_encoding,
             language_id: session.language_id.as_str().to_owned(),
             table: session.document.table().snapshot(),
             unsaved_changes: session
@@ -267,6 +268,7 @@ impl DocumentManager {
             recovery_id: Some(recovery_id.to_owned()),
             document,
             encoding: record.encoding,
+            file_encoding: record.file_encoding,
             language_id,
             language_override,
             capabilities,
@@ -329,6 +331,12 @@ impl DocumentManager {
             return Err(EditorError::Recovery(
                 "invalid untitled recovery source".into(),
             ));
+        }
+        // The file itself holds UTF-16, never the text the edits belong to.
+        if record.file_encoding.is_some()
+            && (record.kept_source.is_none() || record.encoding != TextEncoding::Utf8)
+        {
+            return Err(EditorError::Recovery("invalid converted source".into()));
         }
         if !record.untitled && record.document_path.as_ref() != Some(&record.source_path) {
             return Err(EditorError::Recovery(
@@ -393,6 +401,9 @@ struct EditorRecoveryRecord {
     additions_path: PathBuf,
     clean_revision: Option<u64>,
     encoding: TextEncoding,
+    /// How the document's file stores the text that `kept_source` has as UTF-8.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    file_encoding: Option<FileEncoding>,
     language_id: String,
     table: PieceTableSnapshot,
     /// Unsaved line change ranges; absent in older checkpoints and whenever

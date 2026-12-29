@@ -63,6 +63,7 @@ import {
   executeCommand, getDocumentMap, getViewport, getViewportAt, getViewportLine,
 } from "./ipc";
 import { MarkdownPreview } from "./MarkdownPreview";
+import { FILE_ENCODING_LABELS } from "./statusLabels";
 import {
   byteOffsetForClientX, byteOffsetForUtf16, freezableLine, isDelimitedLanguage, lineHighlights, renderLineText, scalarColumnForByte, scalarColumnForClientX,
   utf16IndexAtPoint, utf16IndexForByte, utf16IndexForScalarColumn, viewportContainsByte,
@@ -2901,9 +2902,13 @@ export function EditorViewport({
         </select>
         <select
           aria-label="Text encoding"
-          value={snapshot.encoding}
+          value={document.fileEncoding ?? snapshot.encoding}
+          disabled={document.fileEncoding !== undefined}
+          title={document.fileEncoding ? "This file is stored as UTF-16 and is saved as UTF-16" : undefined}
           onChange={(event) => void setEncoding(event.currentTarget.value as TextEncoding)}
         >
+          {document.fileEncoding
+            ? <option value={document.fileEncoding}>{FILE_ENCODING_LABELS[document.fileEncoding]}</option> : null}
           <option value="utf8">UTF-8</option>
           <option value="windows1252">Windows-1252</option>
         </select>

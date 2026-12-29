@@ -1,5 +1,5 @@
 /** Versioned JSON-compatible values mirrored from nulis-core's public IPC DTOs. */
-export const IPC_PROTOCOL_VERSION = 52 as const;
+export const IPC_PROTOCOL_VERSION = 53 as const;
 
 export type ThemeKind = "dark" | "light";
 
@@ -345,12 +345,16 @@ export interface PrintPagesBatch {
   pages: string[];
 }
 
+export type FileEncoding = "utf16Le" | "utf16Be";
+
 export interface DocumentSummary {
   documentId: string;
   name: string;
   byteLen: string;
   revision: string;
   encoding: TextEncoding;
+  /** Set when the file stores the text as UTF-16; the core edits it as UTF-8 and writes UTF-16 back. */
+  fileEncoding?: FileEncoding;
   dirty?: boolean;
   sourcePath?: string;
   /** Stable checkpoint identity; lets an untitled tab keep its place across restarts. */

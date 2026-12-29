@@ -53,7 +53,7 @@ import { useDocumentProblems } from "./useDocumentProblems";
 import { useClipboardHistory } from "./useClipboardHistory";
 import { useStructureModes } from "./useStructureModes";
 import { StructureView, type StructureUnavailable } from "./StructureView";
-import { displayOf } from "./documentDisplay";
+import { canShowHex, displayOf } from "./documentDisplay";
 import { StructureModeSwitch } from "./StructureModeSwitch";
 import { useRecentFiles } from "./useRecentFiles";
 import { useQuickOpen } from "./useQuickOpen";
@@ -216,6 +216,12 @@ export function App() {
   const [viewModes, setViewModes] = useState<Record<string, "text" | "hex">>({});
   // A binary document (a binary property list) opens in the hexadecimal view, once;
   // the user may still switch it to text afterwards.
+  // A file that became UTF-16 on disk while it showed in Hex goes back to text.
+  useEffect(() => {
+    const converted = documents.filter((document) => !canShowHex(document) && viewModes[document.documentId] === "hex");
+    if (converted.length === 0) return;
+    setViewModes((current) => ({ ...current, ...Object.fromEntries(converted.map((document) => [document.documentId, "text" as const])) }));
+  }, [documents, viewModes]);
   useEffect(() => {
     const binary = documents.filter((document) => document.binaryFormat && viewModes[document.documentId] === undefined);
     if (binary.length === 0) return;
@@ -1276,6 +1282,10 @@ export function App() {
   };
   /** The hexadecimal switch: Hex, or back to text. From a binary property list's Tree it shows Hex. */
   const toggleViewMode = (document: DocumentSummary) => {
+    if (!canShowHex(document)) {
+      setStatus(`${document.name} is stored as UTF-16 and is edited as text; the hexadecimal view is not available for it`);
+      return;
+    }
     const showing = displayFor(document);
     if (document.capabilities?.structure?.kind === "bplist" && showing === "tree") {
       void chooseStructureMode(document, "raw");

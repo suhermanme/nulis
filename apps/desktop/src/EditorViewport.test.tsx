@@ -1355,6 +1355,20 @@ test("exposes wrapping, transforms, bookmarks, and encoding controls", async () 
   })));
 });
 
+test("a UTF-16 file names its encoding, which cannot be changed", async () => {
+  render(
+    <EditorViewport
+      document={{ documentId: "document-1", name: "export.reg", byteLen: "7", revision: "0", encoding: "utf8", fileEncoding: "utf16Le" }}
+      onDocumentChange={() => undefined}
+      onStatus={() => undefined}
+    />,
+  );
+  await screen.findByRole("textbox", { name: "export.reg editor" });
+  const encoding = screen.getByRole("combobox", { name: "Text encoding" });
+  expect(encoding).toBeDisabled();
+  expect(encoding).toHaveDisplayValue("UTF-16 LE");
+});
+
 test("Ctrl/Cmd F and H open the Find and Replace panel, seeded with a short selection", async () => {
   const onOpenFind = vi.fn();
   render(

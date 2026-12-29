@@ -83,7 +83,7 @@ brew install --cask nulis
 - **Edit and Read-Only modes** per document, switched with one click or Ctrl/⌘ Shift L and shown unmistakably in the status bar, toolbar, and tab. Read-only is enforced in the core, so nothing can change a protected document.
 - **A status bar** with the mode, the caret's line and column, and the document's size in bytes and in characters.
 - **Line change indicators** in the gutter: red for unsaved changes, green for changes saved in this session, a notch where lines were deleted.
-- **Encodings**: UTF-8 and Windows-1252, switchable per document without rewriting bytes that were not edited.
+- **Encodings**: UTF-8 and Windows-1252, switchable per document without rewriting bytes that were not edited. UTF-16 files with a byte order mark open as text and are saved as UTF-16.
 - **Crash recovery**: unsaved edits of local and untitled documents are checkpointed and offered for recovery at the next start.
 
 ### Finding things
@@ -140,7 +140,8 @@ Known limits:
 
 - Nulis is developed on macOS. On Windows only some features have been checked by hand so far, and on Linux none have; CI covers the rest.
 - The macOS app is ad-hoc signed but not notarized, and the Windows installer is not code-signed, so both systems ask once before the first launch (see [Installing](#installing)).
-- Encoding support is limited to UTF-8 and Windows-1252, without automatic detection.
+- Encoding support is limited to UTF-8, Windows-1252, and UTF-16 with a byte order mark. Only UTF-16 is detected automatically.
+- Nulis can tell you about a new version, but does not install it for you.
 - XML validation checks well-formedness only, not DTDs or schemas.
 - Tree view handles documents up to 8 MiB (1,000,000 rows, 1,000 levels deep); larger ones open as text or bytes. Binary property lists are read-only: Nulis does not write them.
 - Testing with screen readers (VoiceOver, NVDA, Orca) has not been done yet.

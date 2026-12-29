@@ -43,7 +43,7 @@ The bar along the bottom of the window describes the focused document.
 | **Ln**, **Col** | The line and column of the caret, updated as it moves. With several carets it adds how many; with a selection it adds how many bytes are selected. It is not shown in the hexadecimal view. |
 | Size | The document's size in bytes and its number of characters, for example `1,234 bytes · 1,200 characters`. The two differ when the text has characters that take more than one byte. |
 | Zoom | The editor zoom, such as `125%`, shown only when it is not 100%. Click it to reset. |
-| Version, encoding | The Nulis version and the document's text encoding. |
+| Version, encoding | The Nulis version and the document's text encoding. When a check found a newer Nulis, a button beside the version names it and opens the download page (see [New versions](#new-versions)). |
 | Line endings | **LF**, **CRLF**, **CR**, or **Mixed**. Click it to convert the document's line endings (see [Line endings](#line-endings)). |
 
 The character count follows your edits a moment behind. It counts characters in the document's encoding: in UTF-8 an accented letter or an emoji is one character even though it takes several bytes, and a line break is one character (two for a Windows line ending). Characters are counted for documents up to 64 MiB; a larger document shows its size in bytes only.
@@ -110,6 +110,20 @@ While you work, Nulis records unsaved edits of local and untitled documents shor
 
 **Quit Nulis** asks about unsaved documents first. Quitting from the Dock on macOS, logging out, or shutting down can end Nulis without that question; it then records the unsaved edits and offers to recover them at the next start.
 
+#### If a window cannot be shown
+
+If a part of a window fails to draw, Nulis shows **This window could not be shown** with the reason, instead of a blank window. Press **Reload Window** to draw it again. Your open documents and their unsaved edits are kept outside the window, so they are still there afterwards.
+
+#### The error log
+
+**Help ▸ Show Error Log** opens a small text file in which Nulis notes its own unexpected errors, so you can attach it to a problem report. It holds the time, the version and the technical error message; your home folder is written as `~`, but a message can still name a file, so read it before you share it. Nulis never sends it anywhere. When nothing has gone wrong there is no file, and the status bar says so.
+
+### New versions
+
+**Help ▸ Check for Updates** asks GitHub which version of Nulis is the latest, and the status bar gives the answer. When there is a newer one, a button in the status bar opens the download page in your browser. Nulis does not download or install anything itself.
+
+To be told without asking, turn on **Settings ▸ General ▸ Check for a new version once a day**. It is off unless you turn it on. Nulis then asks at startup, at most once a day, and stays silent when there is nothing new or no connection. GitHub sees your network address, as when you visit its website; nothing about you or your files is sent. In `settings.json` it is `"updates": { "checkAtStartup": true }`.
+
 ### Where Nulis stores data
 
 Nulis keeps its data in the operating system's application-data directory for the identifier `com.nulis.editor`:
@@ -120,7 +134,7 @@ Nulis keeps its data in the operating system's application-data directory for th
 | Windows | `%APPDATA%\com.nulis.editor\` |
 | Linux | `~/.local/share/com.nulis.editor/` |
 
-It holds the session (open files and layout), `settings.json` (for example `files.associations`), customization (appearance, shortcuts, menu, toolbar), installed themes and plugins, recovery checkpoints, and the edit buffers of open documents. A few display preferences are kept in the webview's local storage.
+It holds the session (open files and layout), `settings.json` (for example `files.associations`), customization (appearance, shortcuts, menu, toolbar), installed themes and plugins, recovery checkpoints, and the edit buffers of open documents. A few display preferences are kept in the webview's local storage. The [error log](#the-error-log) is in the system's place for logs: `~/Library/Logs/com.nulis.editor/` on macOS, `%LOCALAPPDATA%\com.nulis.editor\logs\` on Windows, and `~/.local/share/com.nulis.editor/logs/` on Linux.
 
 ### Very large files
 
@@ -488,6 +502,14 @@ Supported languages: AppleScript, Bash and other shells, Batch, C, C++, C#, CSS,
 
 The encoding list in the editor toolbar switches between **UTF-8** and **Windows-1252**. Changing it re-reads the same bytes in the other encoding; it does not rewrite the file. Bytes that are not valid in the chosen encoding are preserved exactly when you save, as long as you do not edit them.
 
+A **UTF-16** file, such as a registry export or some files saved by Windows programs, is recognized by the byte order mark at its start. It opens as normal text, the status bar shows **UTF-16 LE** or **UTF-16 BE**, and saving writes UTF-16 with the same byte order and mark. For such a file:
+
+- The encoding list is fixed, and the hexadecimal view is not available.
+- The size in the status bar, and byte positions, are those of the text as UTF-8, not of the file.
+- **Find in Files** and **Replace in Files** read it too, up to 16 MiB.
+
+A UTF-16 file without the mark, one with damaged characters, or one above 256 MiB opens as its bytes, as before, and saving keeps those bytes.
+
 ### Line endings
 
 The status bar shows which line endings the document uses: **LF** (macOS, Linux), **CRLF** (Windows), **CR** (classic Mac), or **Mixed** when it has more than one kind. A document without any line break shows **LF**. For a document larger than 64 MiB, the label comes from its first 1 MiB.
@@ -707,7 +729,7 @@ Switching keeps your place: going to Raw puts the caret at the selected row, and
 
 Click the hexadecimal button at the right of the tab strip (or run *Toggle Text / Hex Editor*) to see the focused file as bytes: offsets on the left, hexadecimal values in the middle, and text on the right. Selecting in one column selects the same bytes in the other. You can type over bytes, and undo and redo work as in the text view.
 
-The hexadecimal view reads only the bytes on screen, so it works on files of any size. Click the button again to return to text.
+The hexadecimal view reads only the bytes on screen, so it works on files of any size. Click the button again to return to text. It is not available for a [UTF-16 file](#text-encoding), which Nulis edits as converted text.
 
 ### Comparing documents and folders
 
@@ -781,7 +803,7 @@ Open Settings with **Ctrl/⌘ ,**, the **Settings** toolbar button, or the menu.
 
 | Section | What you can change |
 | --- | --- |
-| **General** | Whether the welcome screen is shown at startup; restore all defaults. |
+| **General** | Whether the welcome screen is shown at startup; whether Nulis checks for a new version once a day; restore all defaults. |
 | **Editor** | Font, font size, line height, ligatures; whether line change indicators are shown by default. |
 | **Appearance & Themes** | The color theme, and your own themes (see [Your own theme colors](#your-own-theme-colors)). There are 102 built-in themes, with Nulis's own at the top: **Nulis · Ember Night**, **Nulis · Malam** and **Nulis · Sunyi** (dark), and **Nulis · Paper Current** and **Nulis · Siang** (light). The theme you apply paints the editor and every Nulis window. Install a theme file (Nulis theme JSON, or a NvChad Base46 Lua theme), **Duplicate Selected** to make an editable copy of any theme, and **Remove Selected** to uninstall one you installed. Every theme keeps the text selection, secondary text, and toolbar icons easy to see: where a theme's own colors are too faint, Nulis strengthens them in that theme's hues, and the panel names any color it will paint (see [Theme colors and readability](#theme-colors-and-readability)). The Nulis mark in the title bar and the About window's background follow the theme. |
 | **Languages** | The languages Nulis recognizes, which language features are on for each, file association conflicts, and the language servers you configured. |
@@ -902,6 +924,7 @@ Nulis keeps every operation bounded so that it stays responsive. The limits you 
 | Rows of a column block (and Insert Number Sequence) | 100,000 |
 | Copy, cut, and Sum Selected Numbers | 8 MiB of selected text |
 | Lines containing the text | 5,000 lines (10,000 matches); Count All itself has no limit |
+| UTF-16 files as text | 256 MiB; 16 MiB in Find in Files |
 | Find in Files | 2,000 results from up to 10,000 files |
 | Replace in Files | 1,000 files at a time |
 | Character, word, and line counts | Documents up to 64 MiB |

@@ -4,6 +4,9 @@ export type ViewMode = "text" | "hex";
 /** What a pane shows for a document. */
 export type Display = "tree" | "text" | "hex";
 
+/** Hex shows a file's own bytes; the core holds a UTF-16 file as converted text instead. */
+export const canShowHex = (document: DocumentSummary | null | undefined) => !document?.fileEncoding;
+
 const isBinaryPlist = (document: DocumentSummary | null | undefined) =>
   document?.capabilities?.structure?.kind === "bplist";
 
@@ -20,7 +23,7 @@ export function displayOf(
   structureMode: StructureMode | null,
 ): Display {
   if (isBinaryPlist(document)) return structureMode === "tree" ? "tree" : viewMode === "text" ? "text" : "hex";
-  if (viewMode === "hex") return "hex";
+  if (viewMode === "hex" && canShowHex(document)) return "hex";
   return structureMode === "tree" ? "tree" : "text";
 }
 
@@ -38,7 +41,7 @@ export function restoredModes(
 ): { viewMode: ViewMode; structureMode?: StructureMode } {
   const structure = document.capabilities?.structure;
   const chosen = savedStructure === "tree" || savedStructure === "raw" ? savedStructure : undefined;
-  const view: ViewMode = savedView === "hex" ? "hex" : "text";
+  const view: ViewMode = savedView === "hex" && canShowHex(document) ? "hex" : "text";
   if (!structure) return { viewMode: view };
   if (structure.kind === "bplist") return chosen ? { viewMode: "hex", structureMode: chosen } : { viewMode: "hex" };
   return chosen ? { viewMode: view, structureMode: chosen } : { viewMode: view };
