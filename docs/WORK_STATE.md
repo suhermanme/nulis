@@ -10,7 +10,7 @@ Tag `v0.8.1` on `c15e50e`, the merge of pull request #57 (`release/0.8.1`), whic
 - **Isolation:** unusable plugins are listed instead of failing every command; files are written without holding the lock on all documents (`editor/saving.rs`); terminal input has a thread per session; whole-word search reads whole characters between chunks.
 - **Dependencies:** TypeScript 7.1 for development (pull request #54).
 
-IPC protocol 52, unchanged. None of these fixes has been checked by hand yet. Release notes: [release-notes/v0.8.1.md](release-notes/v0.8.1.md).
+IPC protocol 52, unchanged. The owner installed the published `.dmg` on macOS on 2026-12-29 and has found no problem so far in general use; the fixes have not been checked by hand one by one. Release notes: [release-notes/v0.8.1.md](release-notes/v0.8.1.md).
 
 CI run 52405725975 on `4eece51`, the pull request's head, passed all 14 checks; `c15e50e` has the same files. Release run 52411481181 built, installed, started and published the universal `.dmg`, the Windows installer, the `.deb`, the `.rpm` and `SHA256SUMS.txt`. `Casks/nulis.rb` pins the published 0.8.1 `.dmg` (`d0aa0058…`, checked against a fresh download); it reached `main` through pull request #58, and the online cask audit passed on 2026-12-29.
 
