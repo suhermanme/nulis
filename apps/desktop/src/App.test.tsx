@@ -1077,6 +1077,29 @@ test("indentation settings are saved to settings.json and keep other editor valu
   });
 });
 
+test("the daily update check is off until it is switched on in General", async () => {
+  const settingsAtStart = {
+    revision: 1, loadError: null, rejectedAssociations: [],
+    document: { schemaVersion: 1, values: { updates: { other: 1 } } },
+  };
+  responses["settings.state"] = [settingsAtStart, settingsAtStart];
+  responses["language.capabilities"] = [[]];
+  const dialog = await openSettings();
+  fireEvent.click(within(dialog).getByRole("tab", { name: /^General/ }));
+  const box = within(dialog).getByRole("checkbox", { name: "Check for a new version once a day" });
+  expect(box).not.toBeChecked();
+  fireEvent.click(box);
+  expect(within(within(dialog).getByRole("tab", { name: /^General/ })).getByRole("img", { name: "unapplied changes" })).toBeInTheDocument();
+  responses["settings.state"] = [{ revision: 2, loadError: null, rejectedAssociations: [], document: { schemaVersion: 1, values: {} } }];
+  responses["language.capabilities"] = [[]];
+  fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(executeCommand).toHaveBeenCalledWith(expect.objectContaining({ id: "settings.saveChecked" })));
+  const saved = vi.mocked(executeCommand).mock.calls.find(([request]) => request.id === "settings.saveChecked")?.[0];
+  expect(saved?.arguments).toEqual({
+    expectedRevision: 1, document: { schemaVersion: 1, values: { updates: { other: 1, checkAtStartup: true } } },
+  });
+});
+
 test("the Markdown preview's remote images setting is saved to settings.json beside other Markdown values", async () => {
   const settingsAtStart = {
     revision: 1, loadError: null, rejectedAssociations: [],

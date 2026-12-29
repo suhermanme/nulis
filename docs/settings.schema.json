@@ -32,6 +32,17 @@
           },
           "additionalProperties": true
         },
+        "updates": {
+          "type": "object",
+          "properties": {
+            "checkAtStartup": {
+              "description": "Whether Nulis asks GitHub at startup, at most once a day, which version is the latest and says so when there is a newer one. Nothing is downloaded or installed.",
+              "type": "boolean",
+              "default": false
+            }
+          },
+          "additionalProperties": true
+        },
         "markdown": {
           "type": "object",
           "properties": {

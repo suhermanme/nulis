@@ -2,6 +2,15 @@
 
 What is true of the repository now. The full history, from M00 to 0.5.2, is in [archive/WORK_STATE_HISTORY.md](archive/WORK_STATE_HISTORY.md); progress by milestone is in [IMPLEMENTATION_TRACKER.md](IMPLEMENTATION_TRACKER.md).
 
+## On branch `feat/0.9.0` (not released)
+
+- **Blank windows:** every window has an error boundary with **Reload Window**; the main window then picks up the documents the core still has open.
+- **Error log:** a local, bounded file of panics and uncaught errors, opened with **Help ▸ Show Error Log**.
+- **New versions:** **Help ▸ Check for Updates**, and an optional daily check at startup, off by default. Notice only; an updater would need signing.
+- **UTF-16 files** with a byte order mark open as text and are saved as UTF-16 (ADR-0028).
+
+IPC protocol **53** (`DocumentSummary.fileEncoding`). The owner checked a local build of `b542260` by hand on macOS on 2026-12-29: UTF-16 files, Check for Updates and its setting, Show Error Log with nothing logged, and both splits all behaved as expected. Only automated tests cover **Reload Window**, an error log with entries, and the notice of a newer version, because none of them could be brought about by hand.
+
 ## Nulis 0.8.1 (2026-12-29)
 
 Tag `v0.8.1` on `c15e50e`, the merge of pull request #57 (`release/0.8.1`), which replaced #56. It is published with everything in 0.8.0 below. Its own changes are fixes, the twelve problems left over from the audit done for 0.8.0:

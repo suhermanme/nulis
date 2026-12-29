@@ -36,7 +36,7 @@ import type {
   WorkspaceDirectory,
   WorkspaceSummary,
 } from "./contracts";
-import { DEFAULT_REMOTE_IMAGE_POLICY, DEFAULT_SUGGEST_SETTINGS, remoteImagePolicyOf, suggestSettingsOf } from "./contracts";
+import { checksForUpdatesAtStartup, DEFAULT_REMOTE_IMAGE_POLICY, DEFAULT_SUGGEST_SETTINGS, remoteImagePolicyOf, suggestSettingsOf } from "./contracts";
 import { remoteImagesAllowed } from "./MarkdownPreview";
 import { EditorViewport } from "./EditorViewport";
 import { HexViewport } from "./HexViewport";
@@ -53,7 +53,7 @@ import { useDocumentProblems } from "./useDocumentProblems";
 import { useClipboardHistory } from "./useClipboardHistory";
 import { useStructureModes } from "./useStructureModes";
 import { StructureView, type StructureUnavailable } from "./StructureView";
-import { displayOf } from "./documentDisplay";
+import { canShowHex, displayOf } from "./documentDisplay";
 import { StructureModeSwitch } from "./StructureModeSwitch";
 import { useRecentFiles } from "./useRecentFiles";
 import { useQuickOpen } from "./useQuickOpen";
@@ -65,6 +65,8 @@ import { tabActions } from "./tabActions";
 import { AboutDialog, ProductCopy, ProductFacts } from "./AboutDialog";
 import { LargeExportDialog, usePdfExport } from "./usePdfExport";
 import { errorMessage } from "./errors";
+import { errorLogPath } from "./errorReports";
+import { useUpdateNotice } from "./updates";
 import { WorkTabs } from "./EditorLayout";
 import { FileExplorer, loadExplorerTab, saveExplorerTab, type ExplorerTab } from "./FileExplorer";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
@@ -172,15 +174,18 @@ export function App() {
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
   const [suggestSettings, setSuggestSettings] = useState<SuggestSettings>(DEFAULT_SUGGEST_SETTINGS);
   const [remoteImagePolicy, setRemoteImagePolicy] = useState<RemoteImagePolicy>(DEFAULT_REMOTE_IMAGE_POLICY);
-  /** Reads `editor.suggest` and `markdown.preview.remoteImages` from settings.json; defaults when it cannot. */
+  const [updateChecks, setUpdateChecks] = useState(false);
+  /** Reads `editor.suggest`, `markdown.preview.remoteImages` and `updates.checkAtStartup` from settings.json; defaults when it cannot. */
   const loadSuggestSettings = useCallback(async () => {
     try {
       const state = await executeCommand<SettingsState | null>({ id: "settings.state", context: { windowId: "main" }, arguments: {} });
       setSuggestSettings(suggestSettingsOf(state?.document.values));
       setRemoteImagePolicy(remoteImagePolicyOf(state?.document.values));
+      setUpdateChecks(checksForUpdatesAtStartup(state?.document.values));
     } catch {
       setSuggestSettings(DEFAULT_SUGGEST_SETTINGS);
       setRemoteImagePolicy(DEFAULT_REMOTE_IMAGE_POLICY);
+      setUpdateChecks(false);
     }
   }, []);
   useEffect(() => { void loadSuggestSettings(); }, [loadSuggestSettings]);
@@ -211,6 +216,12 @@ export function App() {
   const [viewModes, setViewModes] = useState<Record<string, "text" | "hex">>({});
   // A binary document (a binary property list) opens in the hexadecimal view, once;
   // the user may still switch it to text afterwards.
+  // A file that became UTF-16 on disk while it showed in Hex goes back to text.
+  useEffect(() => {
+    const converted = documents.filter((document) => !canShowHex(document) && viewModes[document.documentId] === "hex");
+    if (converted.length === 0) return;
+    setViewModes((current) => ({ ...current, ...Object.fromEntries(converted.map((document) => [document.documentId, "text" as const])) }));
+  }, [documents, viewModes]);
   useEffect(() => {
     const binary = documents.filter((document) => document.binaryFormat && viewModes[document.documentId] === undefined);
     if (binary.length === 0) return;
@@ -256,6 +267,7 @@ export function App() {
   const [busyDecision, setBusyDecision] = useState(false);
   const [closeFlow, setCloseFlow] = useState<CloseFlow>(null);
   const [status, setStatus] = useState("Connecting to the Nulis core…");
+  const updates = useUpdateNotice({ version: info?.version, checkAtStartup: updateChecks, setStatus });
   const [printSettings, setPrintSettings] = useState<PrintSettings>(loadPrintSettings);
   const [pageSetupOpen, setPageSetupOpen] = useState(false);
   /** The document whose Markdown preview is showing in the active pane. */
@@ -912,6 +924,17 @@ export function App() {
     }
   };
 
+  /** Opens the local error log like any other file, for reading it or attaching it to a report. */
+  const showErrorLog = async () => {
+    try {
+      const path = await errorLogPath();
+      if (path) await openPath(path);
+      else setStatus("No errors have been logged");
+    } catch (error: unknown) {
+      setStatus(errorMessage(error, "Could not open the error log"));
+    }
+  };
+
   /** Saves every document with unsaved changes; untitled ones ask where to save. */
   const saveAll = async () => {
     const dirty = documents.filter((document) => document.dirty);
@@ -1259,6 +1282,10 @@ export function App() {
   };
   /** The hexadecimal switch: Hex, or back to text. From a binary property list's Tree it shows Hex. */
   const toggleViewMode = (document: DocumentSummary) => {
+    if (!canShowHex(document)) {
+      setStatus(`${document.name} is stored as UTF-16 and is edited as text; the hexadecimal view is not available for it`);
+      return;
+    }
     const showing = displayFor(document);
     if (document.capabilities?.structure?.kind === "bplist" && showing === "tree") {
       void chooseStructureMode(document, "raw");
@@ -1402,6 +1429,8 @@ export function App() {
     "workbench.closeTab": () => { const tab = currentTab(); if (tab) closeTab(tab.id); },
     "workbench.openSettings": openSettings,
     "workbench.openHelp": () => openHelp(),
+    "help.showErrorLog": showErrorLog,
+    "help.checkForUpdates": updates.checkNow,
     "workbench.nextTab": () => cycleTab(1),
     "workbench.previousTab": () => cycleTab(-1),
     "workbench.moveTabLeft": () => shiftTab(-1),
@@ -1784,6 +1813,8 @@ export function App() {
   ];
   const helpMenu: MenuItem[] = [
     { label: "Nulis Help", shortcut: "F1", onSelect: () => runById("workbench.openHelp") },
+    { label: "Check for Updates", onSelect: () => runById("help.checkForUpdates") },
+    { label: "Show Error Log", onSelect: () => runById("help.showErrorLog") },
     { kind: "separator" },
     { label: "About Nulis", onSelect: () => runById("app.about") },
   ];
@@ -2044,6 +2075,8 @@ export function App() {
           : "Size in bytes, and the characters, words, and lines in the document"}>
           {sizeLabel(activeDocument.byteLen, activeCount)}</span> : null}
         <span>{info ? `${info.productName} ${info.version}` : "Core pending"}</span>
+        {updates.available ? <button type="button" className="status-button" title="Open the download page in your browser"
+          onClick={updates.openDownloads}>Nulis {updates.available} is available</button> : null}
         {viewOptions.zoom !== 100 ? <button type="button" className="status-button" title="Editor zoom — click to reset to 100%"
           aria-label={`Zoom ${viewOptions.zoom}%. Reset zoom`} onClick={() => runById("view.zoomReset")}>{viewOptions.zoom}%</button> : null}
         <span>{encodingLabel(activeDocument)}</span>

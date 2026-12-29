@@ -2,15 +2,16 @@
 //! keeping the editor's version. Detection only asks the file system for
 //! each file's size, time, and identity; it reads no content.
 
+use super::wide::MAX_CONVERTED_BYTES;
 use super::{
     recovery_manifest_path, remove_if_present, summary, DocumentId, DocumentManager,
-    DocumentSummary, EditorError, EditorSession, Selection, SparseNavigationIndex,
-    DEFAULT_HISTORY_BUDGET,
+    DocumentSummary, EditorError, EditorSession, FileEncoding, Selection, SparseNavigationIndex,
+    TextEncoding, DEFAULT_HISTORY_BUDGET,
 };
 use crate::line_changes::ChangeTracker;
 use nulis_document::{Document, PieceTable};
 use nulis_filesystem::{fingerprint, FileFingerprint, StableSource};
-use nulis_large_file::DiskAppendStore;
+use nulis_large_file::{DiskAppendStore, FileSource, ReadAt as _};
 use serde::Serialize;
 use std::{
     collections::VecDeque,
@@ -38,21 +39,61 @@ pub struct ExternalChange {
     pub stamp: String,
 }
 
-/// A freshly opened local file: its document, fingerprint, and edit store.
+/// A freshly opened local file, before a document is made of it.
+#[derive(Debug)]
 pub(super) struct OpenedSource {
-    pub document: Document,
+    pub reader: FileSource,
     pub source: StableSource,
     pub fingerprint: Option<FileFingerprint>,
+    pub additions: DiskAppendStore,
     pub additions_path: PathBuf,
+    /// The text as UTF-8, for a file stored in `file_encoding`.
+    pub kept_path: Option<PathBuf>,
+    pub file_encoding: Option<FileEncoding>,
 }
 
-impl DocumentManager {
-    /// Opens `path` as a disk-backed file, starting at revision 0.
-    pub(super) fn open_source(&self, path: &Path) -> Result<OpenedSource, EditorError> {
+impl OpenedSource {
+    /// Opens a file for a document, converting UTF-16 where nothing is lost.
+    pub fn open(path: &Path, session_root: &Path) -> Result<Self, EditorError> {
+        let mut opened = Self::open_bytes(path, session_root)?;
+        let detected =
+            FileEncoding::detect(&opened.reader).map_err(|error| EditorError::io(&error))?;
+        if let Some(encoding) = detected {
+            if opened.reader.len() <= MAX_CONVERTED_BYTES {
+                if let Err(error) = opened.convert(encoding) {
+                    opened.discard();
+                    return Err(error);
+                }
+            }
+        }
+        Ok(opened)
+    }
+
+    /// Opens a file Nulis has just saved, read the way it was written.
+    pub fn open_saved(
+        path: &Path,
+        session_root: &Path,
+        encoding: Option<FileEncoding>,
+    ) -> Result<Self, EditorError> {
+        let mut opened = Self::open_bytes(path, session_root)?;
+        if let Some(encoding) = encoding {
+            let converted = opened.convert(encoding);
+            if converted.is_err() || opened.file_encoding.is_none() {
+                opened.discard();
+                return Err(converted
+                    .err()
+                    .unwrap_or(EditorError::SourceChangedWhileOpening));
+            }
+        }
+        Ok(opened)
+    }
+
+    /// Opens `path` as the bytes it holds.
+    fn open_bytes(path: &Path, session_root: &Path) -> Result<Self, EditorError> {
         let fingerprint_before = fingerprint(path).map_err(|error| EditorError::io(&error))?;
-        fs::create_dir_all(&self.session_root).map_err(|error| EditorError::io(&error))?;
-        let source = StableSource::open(path, &self.session_root)
-            .map_err(|error| EditorError::io(&error))?;
+        fs::create_dir_all(session_root).map_err(|error| EditorError::io(&error))?;
+        let source =
+            StableSource::open(path, session_root).map_err(|error| EditorError::io(&error))?;
         let reader = source.reader().map_err(|error| EditorError::io(&error))?;
         let source_fingerprint = fingerprint(path).map_err(|error| EditorError::io(&error))?;
         if fingerprint_before != source_fingerprint || source_fingerprint.is_none() {
@@ -61,7 +102,7 @@ impl DocumentManager {
         let temporary = tempfile::Builder::new()
             .prefix("document-")
             .suffix(".add")
-            .tempfile_in(&self.session_root)
+            .tempfile_in(session_root)
             .map_err(|error| EditorError::io(&error))?;
         let (temporary_file, additions_path) = temporary
             .keep()
@@ -74,13 +115,66 @@ impl DocumentManager {
                 return Err(EditorError::io(&error));
             }
         };
-        let table = PieceTable::new(std::sync::Arc::new(reader), Box::new(additions));
-        Ok(OpenedSource {
-            document: Document::new(table, DEFAULT_HISTORY_BUDGET),
+        Ok(Self {
+            reader,
             source,
             fingerprint: source_fingerprint,
+            additions,
             additions_path,
+            kept_path: None,
+            file_encoding: None,
         })
+    }
+
+    /// Reads from a UTF-8 copy from now on, kept beside the edit store where
+    /// recovery finds it. Leaves a file that would not survive that as it is.
+    fn convert(&mut self, encoding: FileEncoding) -> Result<(), EditorError> {
+        let path = self.additions_path.with_extension(KEPT_EXTENSION);
+        self.kept_path = Some(path.clone());
+        let converted = fs::File::create(&path)
+            .and_then(|mut file| {
+                let whole = encoding.to_utf8(&self.reader, &mut file)?;
+                file.sync_all()?;
+                Ok(whole)
+            })
+            .map_err(|error| EditorError::io(&error))?;
+        // A file read directly may have been written to in the meantime.
+        if !self.source.is_intact() {
+            return Err(EditorError::SourceChangedWhileOpening);
+        }
+        if !converted {
+            self.kept_path = None;
+            return remove_if_present(&path);
+        }
+        let source = StableSource::open_own(&path).map_err(|error| EditorError::io(&error))?;
+        self.reader = source.reader().map_err(|error| EditorError::io(&error))?;
+        self.source = source;
+        self.file_encoding = Some(encoding);
+        Ok(())
+    }
+
+    /// Removes the files made for a document that is not going to exist.
+    pub fn discard(self) {
+        let Self {
+            reader,
+            source,
+            additions,
+            additions_path,
+            kept_path,
+            ..
+        } = self;
+        // Closed first: Windows does not remove a file that is open.
+        drop((reader, source, additions));
+        for path in kept_path.iter().chain([&additions_path]) {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+impl DocumentManager {
+    /// Opens `path` as a disk-backed file.
+    pub(super) fn open_source(&self, path: &Path) -> Result<OpenedSource, EditorError> {
+        OpenedSource::open(path, &self.session_root)
     }
 
     /// Lists open local documents whose file was changed or removed outside
@@ -203,19 +297,25 @@ impl DocumentManager {
             .lock()
             .map_err(|_| EditorError::StateUnavailable)?;
         let Some(session) = sessions.get_mut(document_id) else {
-            let _ = fs::remove_file(&opened.additions_path);
+            opened.discard();
             return Err(EditorError::UnknownDocument(document_id.clone()));
         };
         if session.document.is_saving() {
-            let _ = fs::remove_file(&opened.additions_path);
+            opened.discard();
             return Err(EditorError::Saving);
         }
         // Never reuse a revision: the reloaded text is a new revision of this document.
         let revision = session.document.table().revision().wrapping_add(1);
-        let len = opened.document.table().len();
         let read_only = session.document.is_read_only();
+        let len = opened.reader.len();
         let old_additions = session.additions_path.replace(opened.additions_path);
-        session.document = opened.document;
+        session.document = Document::new(
+            PieceTable::new(
+                std::sync::Arc::new(opened.reader),
+                Box::new(opened.additions),
+            ),
+            DEFAULT_HISTORY_BUDGET,
+        );
         session.document.table_mut().set_revision(revision);
         if read_only {
             session.document.set_read_only(true);
@@ -223,8 +323,13 @@ impl DocumentManager {
         session.source_fingerprint = opened.fingerprint;
         session.source = opened.source;
         session.file_diverged = false;
-        if let Some(kept) = session.kept_path.take() {
+        let old_kept = std::mem::replace(&mut session.kept_path, opened.kept_path);
+        if let Some(kept) = old_kept {
             let _ = remove_if_present(&kept);
+        }
+        session.file_encoding = opened.file_encoding;
+        if session.file_encoding.is_some() {
+            session.encoding = TextEncoding::Utf8;
         }
         let clamp = |offset: u64| offset.min(len);
         session.selections = session
@@ -457,18 +562,23 @@ mod tests {
         let manager = DocumentManager::new(sessions.clone());
         let opened = manager.open_file(&path).expect("open");
         let id = &opened.document_id;
+        let offered_next_time = || {
+            DocumentManager::new(sessions.clone())
+                .recovery_candidates()
+                .expect("list")
+        };
         manager
             .insert_text(id, opened.revision, "my ", false)
             .expect("edit");
         manager.checkpoint_recovery(id).expect("checkpoint");
-        assert_eq!(manager.recovery_candidates().expect("list").len(), 1);
+        assert_eq!(offered_next_time().len(), 1);
         let undone = manager.undo(id).expect("undo");
         assert!(!undone.dirty && undone.recovery_id.is_none());
-        assert_eq!(manager.recovery_candidates().expect("list"), vec![]);
+        assert_eq!(offered_next_time(), vec![]);
         // Redo makes the edit unsaved again, and it can be checkpointed again.
         assert!(manager.redo(id).expect("redo").dirty);
         manager.checkpoint_recovery(id).expect("checkpoint");
-        assert_eq!(manager.recovery_candidates().expect("list").len(), 1);
+        assert_eq!(offered_next_time().len(), 1);
         manager.close_document(id, true).expect("close");
 
         // An untitled document keeps its checkpoint, without the undone text.

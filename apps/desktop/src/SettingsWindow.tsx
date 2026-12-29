@@ -18,7 +18,7 @@ import type {
 } from "./contracts";
 import { CUSTOMIZABLE_COMMANDS } from "./commands";
 import { Icon, IconButton, type IconName } from "./icons";
-import { remoteImagePolicyOf, suggestSettingsOf, type RemoteImagePolicy } from "./contracts";
+import { checksForUpdatesAtStartup, remoteImagePolicyOf, suggestSettingsOf, type RemoteImagePolicy } from "./contracts";
 import { executeCommand, getApplicationInfo, listCommands } from "./ipc";
 import { LAYOUT_LIMITS } from "./layout";
 import { exportWindowTheme, useShowWhenReady } from "./windowTheme";
@@ -287,6 +287,7 @@ export function SettingsWindow({
   const [featureRows, setFeatureRows] = useState<LanguageCapabilities[]>([]);
   const [featureDraft, setFeatureDraft] = useState<FeatureSwitches>({});
   const [indentDraft, setIndentDraft] = useState<IndentationDraft>(() => indentationOf(null));
+  const [updatesDraft, setUpdatesDraft] = useState(false);
   const [colorDraft, setColorDraft] = useState<Record<string, string>>({});
   const [shown, setShown] = useState<Record<string, string> | null>(null);
   const [themeDraft, setThemeDraft] = useState<ThemeRecord | null>(null);
@@ -319,6 +320,7 @@ export function SettingsWindow({
     setFeatureRows(nextRows);
     setFeatureDraft(switchesOf(nextRows));
     setIndentDraft(indentationOf(state ?? null));
+    setUpdatesDraft(checksForUpdatesAtStartup(state?.document.values));
     setConflicts(Array.isArray(conflictRows) ? conflictRows : []);
   }, []);
 
@@ -376,7 +378,7 @@ export function SettingsWindow({
     const pending = new Set<SettingsSectionId>();
     if (!saved || !draft) return pending;
     const before = saved.document;
-    if (welcome !== savedWelcome) pending.add("general");
+    if (welcome !== savedWelcome || updatesDraft !== checksForUpdatesAtStartup(settingsState?.document.values)) pending.add("general");
     if (before.appearance.theme !== draft.appearance.theme) pending.add("appearance");
     if (!same({ ...before.appearance, theme: "" }, { ...draft.appearance, theme: "" }) || lineChanges !== savedLineChanges
       || !same(indentDraft, indentationOf(settingsState))) pending.add("editor");
@@ -384,13 +386,14 @@ export function SettingsWindow({
     if (!same(before.menu, draft.menu) || !same(before.toolbar, draft.toolbar)) pending.add("menus");
     if (!same(featureDraft, switchesOf(featureRows)) || Object.keys(associationDraft).length > 0) pending.add("languages");
     return pending;
-  }, [associationDraft, draft, featureDraft, featureRows, indentDraft, lineChanges, saved, savedLineChanges, savedWelcome, settingsState, welcome]);
+  }, [associationDraft, draft, featureDraft, featureRows, indentDraft, lineChanges, saved, savedLineChanges, savedWelcome, settingsState, updatesDraft, welcome]);
   const pending = pendingSections.size > 0;
 
   const discard = useCallback(() => {
     if (saved) setDraft(saved.document);
     setFeatureDraft(switchesOf(featureRows));
     setIndentDraft(indentationOf(settingsState));
+    setUpdatesDraft(checksForUpdatesAtStartup(settingsState?.document.values));
     setLineChanges(savedLineChanges);
     setWelcome(savedWelcome);
     setAssociationDraft({});
@@ -410,11 +413,16 @@ export function SettingsWindow({
       });
       const featuresChanged = !same(featureDraft, switchesOf(featureRows));
       const indentationChanged = !same(indentDraft, indentationOf(settingsState));
+      const updatesChanged = updatesDraft !== checksForUpdatesAtStartup(settingsState?.document.values);
       const associationsChanged = Object.keys(associationDraft).length > 0;
-      if (settingsState && (featuresChanged || indentationChanged || associationsChanged)) {
+      if (settingsState && (featuresChanged || indentationChanged || updatesChanged || associationsChanged)) {
         let values = settingsState.document.values;
         if (featuresChanged) values = withSwitches(values, featureDraft, featureRows);
         if (indentationChanged) values = withIndentation(values, indentDraft);
+        if (updatesChanged) {
+          const updates = typeof values.updates === "object" && values.updates !== null ? values.updates : {};
+          values = { ...values, updates: { ...updates, checkAtStartup: updatesDraft } };
+        }
         if (associationsChanged) values = withAssociations(values, associationDraft);
         await executeCommand<SettingsState>({
           id: "settings.saveChecked", context: CONTEXT,
@@ -440,7 +448,7 @@ export function SettingsWindow({
     } finally {
       setBusy(false);
     }
-  }, [associationDraft, busy, draft, featureDraft, featureRows, indentDraft, lineChanges, loadLanguageSettings, onSaved, saved, settingsState, themes, welcome]);
+  }, [associationDraft, busy, draft, featureDraft, featureRows, indentDraft, lineChanges, loadLanguageSettings, onSaved, saved, settingsState, themes, updatesDraft, welcome]);
 
   const requestClose = useCallback(() => {
     if (pending) setConfirm("close");
@@ -739,6 +747,11 @@ export function SettingsWindow({
         <label className="settings-check"><input aria-label="Show the welcome screen on startup" type="checkbox" checked={welcome}
           onChange={(event) => setWelcome(event.currentTarget.checked)} /><span>Show the welcome screen on startup</span></label>
         <p className="settings-help">When this is off, Nulis starts with a new empty document if no files are restored from the previous session.</p>
+      </fieldset>
+      <fieldset className="settings-group"><legend>Updates</legend>
+        <label className="settings-check"><input aria-label="Check for a new version once a day" type="checkbox" checked={updatesDraft}
+          onChange={(event) => setUpdatesDraft(event.currentTarget.checked)} /><span>Check for a new version once a day</span></label>
+        <p className="settings-help">When this is on, Nulis asks GitHub at startup which version is the latest, and the status bar says when there is a newer one. GitHub then learns your address, as when you visit its website. Nothing about you or your files is sent, and nothing is downloaded or installed. Help ▸ Check for Updates asks at any time.</p>
       </fieldset>
       <fieldset className="settings-group"><legend>Defaults</legend>
         <p className="settings-help">Restores appearance, keybindings, the File menu, the toolbar, and the welcome screen. Open documents and installed themes are not affected.</p>

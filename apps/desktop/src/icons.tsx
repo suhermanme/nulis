@@ -114,6 +114,8 @@ export const COMMAND_ICONS: Record<string, IconName> = {
   "tools.minify": "minify",
   "workbench.openSettings": "settings",
   "workbench.openHelp": "help",
+  "help.checkForUpdates": "general",
+  "help.showErrorLog": "general",
   "view.toggleLineChangeIndicators": "lineChanges",
   "workspace.groupRight": "splitHorizontal",
   "workspace.groupDown": "splitVertical",

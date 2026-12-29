@@ -1,7 +1,10 @@
 /** Status bar wording: encodings, sizes and counts, code points. */
-import type { DocumentSummary } from "./contracts";
+import type { DocumentSummary, FileEncoding } from "./contracts";
+
+export const FILE_ENCODING_LABELS: Record<FileEncoding, string> = { utf16Le: "UTF-16 LE", utf16Be: "UTF-16 BE" };
 
 export function encodingLabel(document: DocumentSummary | undefined): string {
+  if (document?.fileEncoding) return FILE_ENCODING_LABELS[document.fileEncoding];
   return document?.encoding === "windows1252" ? "Windows-1252" : "UTF-8";
 }
 

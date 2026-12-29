@@ -38,6 +38,7 @@ impl DocumentManager {
         let session = sessions
             .get(&request.document_id)
             .ok_or_else(|| EditorError::UnknownDocument(request.document_id.clone()))?;
+        require_file_bytes(session)?;
         let document_len = session.document.table().len();
         if request.start_byte > document_len {
             return Err(EditorError::OffsetOutOfRange {
@@ -96,6 +97,7 @@ impl DocumentManager {
         let session = sessions
             .get_mut(document_id)
             .ok_or_else(|| EditorError::UnknownDocument(document_id.clone()))?;
+        require_file_bytes(session)?;
         validate_revision(session, expected_revision)?;
         let (start, end) = primary_selection_range(session);
         let document_len = session.document.table().len();
@@ -148,6 +150,7 @@ impl DocumentManager {
         let session = sessions
             .get_mut(document_id)
             .ok_or_else(|| EditorError::UnknownDocument(document_id.clone()))?;
+        require_file_bytes(session)?;
         validate_revision(session, expected_revision)?;
         let (start, selected_end) = primary_selection_range(session);
         let document_len = session.document.table().len();
@@ -193,6 +196,7 @@ impl DocumentManager {
         let session = sessions
             .get_mut(document_id)
             .ok_or_else(|| EditorError::UnknownDocument(document_id.clone()))?;
+        require_file_bytes(session)?;
         validate_revision(session, expected_revision)?;
         let (mut start, end) = primary_selection_range(session);
         if start == end {
@@ -231,6 +235,7 @@ impl DocumentManager {
         let session = sessions
             .get(document_id)
             .ok_or_else(|| EditorError::UnknownDocument(document_id.clone()))?;
+        require_file_bytes(session)?;
         let ranges = editable_ranges(&session.selections)
             .into_iter()
             .filter(|(start, end)| start != end)
@@ -264,6 +269,15 @@ impl DocumentManager {
             revision: session.document.table().revision(),
         })
     }
+}
+
+/// The hex view shows and changes a file's own bytes, which a converted
+/// document does not have.
+fn require_file_bytes(session: &EditorSession) -> Result<(), EditorError> {
+    if session.file_encoding.is_some() {
+        return Err(EditorError::ConvertedEncoding);
+    }
+    Ok(())
 }
 
 fn apply_hex_replacement(

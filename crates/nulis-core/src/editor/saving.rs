@@ -2,13 +2,11 @@
 //! so a slow disk holds up only the document being saved.
 
 use super::{
-    recovery_manifest_path, summary, validate_revision, DocumentId, DocumentManager,
-    DocumentSummary, EditorError, EditorSession,
+    external_changes::OpenedSource, recovery_manifest_path, summary, validate_revision, DocumentId,
+    DocumentManager, DocumentSummary, EditorError, EditorSession, FileEncoding,
 };
 use nulis_document::PieceTable;
-use nulis_filesystem::{
-    fingerprint, is_rewritten_in_place, save_atomic, FileFingerprint, StableSource,
-};
+use nulis_filesystem::{fingerprint, is_rewritten_in_place, save_atomic, FileFingerprint};
 use nulis_large_file::DiskAppendStore;
 use std::{
     fs,
@@ -26,6 +24,7 @@ struct PendingSave<'a> {
     /// The text to write, readable without the documents' lock. None when
     /// writing changes the bytes the open document reads from.
     content: Option<PieceTable>,
+    file_encoding: Option<FileEncoding>,
     save_as: bool,
 }
 
@@ -137,6 +136,7 @@ impl DocumentManager {
         } else {
             Some(readable_copy(session)?)
         };
+        let file_encoding = session.file_encoding;
         session.document.set_saving(true);
         Ok(PendingSave {
             manager: self,
@@ -144,6 +144,7 @@ impl DocumentManager {
             destination,
             expected,
             content,
+            file_encoding,
             save_as: save_as.is_some(),
         })
     }
@@ -152,12 +153,16 @@ impl DocumentManager {
 impl PendingSave<'_> {
     /// Writes the file, then makes the document read from it.
     fn finish(self) -> Result<DocumentSummary, EditorError> {
-        let write = |table: &PieceTable| {
-            save_atomic(&self.destination, self.expected.as_ref(), |file| {
-                table.write_to(file)
-            })
-            .map_err(|error| EditorError::Save(error.to_string()))
-        };
+        let write =
+            |table: &PieceTable| {
+                save_atomic(&self.destination, self.expected.as_ref(), |file| match self
+                    .file_encoding
+                {
+                    Some(encoding) => encoding.write(table, file),
+                    None => table.write_to(file),
+                })
+                .map_err(|error| EditorError::Save(error.to_string()))
+            };
         let written = self.content.as_ref().map(write).transpose()?;
         let mut sessions = self
             .manager
@@ -223,31 +228,18 @@ fn rebase_saved_session(
     session_root: &Path,
     destination: &Path,
 ) -> Result<(), EditorError> {
-    let source =
-        StableSource::open(destination, session_root).map_err(|error| EditorError::io(&error))?;
-    let reader = source.reader().map_err(|error| EditorError::io(&error))?;
-    if fingerprint(destination).map_err(|error| EditorError::io(&error))?
-        != session.source_fingerprint
-    {
+    let opened = OpenedSource::open_saved(destination, session_root, session.file_encoding)?;
+    if opened.fingerprint != session.source_fingerprint {
+        opened.discard();
         return Err(EditorError::SourceChangedWhileOpening);
     }
-    let temporary = tempfile::Builder::new()
-        .prefix("document-")
-        .suffix(".add")
-        .tempfile_in(session_root)
-        .map_err(|error| EditorError::io(&error))?;
-    let (file, additions_path) = temporary
-        .keep()
-        .map_err(|error| EditorError::io(&error.error))?;
-    drop(file);
-    let additions =
-        DiskAppendStore::open(&additions_path).map_err(|error| EditorError::io(&error))?;
-    session
-        .document
-        .rebase_saved_source(std::sync::Arc::new(reader), Box::new(additions));
-    session.source = source;
+    session.document.rebase_saved_source(
+        std::sync::Arc::new(opened.reader),
+        Box::new(opened.additions),
+    );
+    session.source = opened.source;
     session.file_diverged = false;
-    let old_additions = session.additions_path.replace(additions_path);
+    let old_additions = session.additions_path.replace(opened.additions_path);
     let old_original = session.original_path.take();
     session.document.mark_clean();
     session.changes.mark_saved();
@@ -259,7 +251,7 @@ fn rebase_saved_session(
             let _ = fs::remove_file(path);
         }
     }
-    if let Some(path) = session.kept_path.take() {
+    if let Some(path) = std::mem::replace(&mut session.kept_path, opened.kept_path) {
         let _ = fs::remove_file(path);
     }
     if let Some(path) = old_original {

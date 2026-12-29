@@ -961,8 +961,11 @@ fn a_document_whose_language_is_no_longer_registered_stays_readable() {
     manager
         .checkpoint_recovery(&document.document_id)
         .expect("checkpoint");
-    let candidate = manager.recovery_candidates().expect("candidate").remove(0);
     drop(manager);
+    let candidate = DocumentManager::new(root.path().to_path_buf())
+        .recovery_candidates()
+        .expect("candidate")
+        .remove(0);
     // The checkpoint names a language from a plugin that is gone now.
     let manifest = root
         .path()
@@ -1003,7 +1006,10 @@ fn recovery_rejects_an_edit_store_outside_application_data() {
     manager
         .checkpoint_recovery(&document.document_id)
         .expect("checkpoint");
-    let candidate = manager.recovery_candidates().expect("candidate").remove(0);
+    let candidate = DocumentManager::new(sessions.clone())
+        .recovery_candidates()
+        .expect("candidate")
+        .remove(0);
     let manifest = sessions
         .join("recovery")
         .join(format!("{}.json", candidate.recovery_id));

@@ -403,6 +403,9 @@ impl DocumentManager {
         observer: &'a dyn ExportObserver,
         base: ExportBase,
     ) -> Result<(PrintSource<'a>, ExportOptions), EditorError> {
+        if self.summary(document_id)?.file_encoding.is_some() {
+            return Err(EditorError::ConvertedEncoding);
+        }
         let (len, _) = self.length_and_revision(document_id)?;
         let rows = len.div_ceil(HEX_ROW_BYTES).max(1);
         let setup = PageSetup {

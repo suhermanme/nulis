@@ -66,6 +66,7 @@ pub use structure::{
 mod tools;
 mod types;
 mod viewport;
+mod wide;
 use bookmarks::record_bookmark_edit;
 pub(crate) use compare::{ApplyCompareRequest, DocumentCompareRequest};
 pub use find_all::{
@@ -95,6 +96,7 @@ pub use types::{
     WorkspaceSearchResult,
 };
 use viewport::viewport_lines;
+pub use wide::FileEncoding;
 
 pub const MAX_VIEWPORT_BYTES: u64 = 256 * 1024;
 pub const MAX_DOCUMENT_MAP_SAMPLES: usize = 1024;
@@ -188,6 +190,8 @@ struct EditorSession {
     recovery_id: Option<String>,
     document: Document,
     encoding: TextEncoding,
+    /// How the file stores the text, when `kept_path` holds it as UTF-8.
+    file_encoding: Option<FileEncoding>,
     language_id: LanguageId,
     /// The user chose the language (View As) instead of detection.
     language_override: bool,
@@ -376,6 +380,7 @@ impl DocumentManager {
             byte_len: document.table().len(),
             revision: document.table().revision(),
             encoding: TextEncoding::Utf8,
+            file_encoding: None,
             dirty: !starts_clean,
             source_path: None,
             recovery_id: Some(recovery_id.clone()),
@@ -405,6 +410,7 @@ impl DocumentManager {
                     recovery_id: Some(recovery_id),
                     document,
                     encoding: TextEncoding::Utf8,
+                    file_encoding: None,
                     language_id,
                     language_override: false,
                     capabilities,
@@ -571,7 +577,13 @@ impl DocumentManager {
     /// Returns an error if the source or persistent session storage cannot be opened.
     fn open_new_document(&self, path: &Path) -> Result<DocumentSummary, EditorError> {
         let opened = self.open_source(path)?;
-        let mut document = opened.document;
+        let mut document = Document::new(
+            PieceTable::new(
+                std::sync::Arc::new(opened.reader),
+                Box::new(opened.additions),
+            ),
+            DEFAULT_HISTORY_BUDGET,
+        );
         let number = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let id = DocumentId(format!("document-{number}"));
         let name = path.file_name().map_or_else(
@@ -603,13 +615,14 @@ impl DocumentManager {
             source_path: Some(path.to_path_buf()),
             source_fingerprint: opened.fingerprint,
             source: opened.source,
-            kept_path: None,
+            kept_path: opened.kept_path,
             file_diverged: false,
             original_path: None,
             additions_path: Some(opened.additions_path),
             recovery_id: None,
             document,
             encoding: TextEncoding::Utf8,
+            file_encoding: opened.file_encoding,
             language_id,
             language_override: false,
             capabilities,
@@ -1101,6 +1114,9 @@ impl DocumentManager {
         let session = sessions
             .get_mut(document_id)
             .ok_or_else(|| EditorError::UnknownDocument(document_id.clone()))?;
+        if session.file_encoding.is_some() && encoding != TextEncoding::Utf8 {
+            return Err(EditorError::ConvertedEncoding);
+        }
         if session.encoding != encoding {
             // The same bytes now read as other text: requests made before are stale.
             session.document.advance_revision();
@@ -1477,6 +1493,7 @@ fn summary(document_id: &DocumentId, session: &EditorSession) -> DocumentSummary
         byte_len: session.document.table().len(),
         revision: session.document.table().revision(),
         encoding: session.encoding,
+        file_encoding: session.file_encoding,
         dirty: !session.document.is_clean(),
         source_path: session
             .source_path
@@ -2253,6 +2270,8 @@ pub enum EditorError {
     Search(String),
     #[error("syntax operation failed: {0}")]
     Syntax(String),
+    #[error("the file is stored as UTF-16 and is edited as text; its bytes cannot be shown or read in another encoding")]
+    ConvertedEncoding,
     #[error("hexadecimal operation failed: {0}")]
     Hex(String),
     #[error("comparison operation failed: {0}")]

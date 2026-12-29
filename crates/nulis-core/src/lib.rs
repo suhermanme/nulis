@@ -156,7 +156,7 @@ pub fn read_binary_plist_tree(bytes: &[u8]) -> Result<usize, String> {
     Ok(rows)
 }
 
-pub const IPC_PROTOCOL_VERSION: u32 = 52;
+pub const IPC_PROTOCOL_VERSION: u32 = 53;
 pub const PRODUCT_NAME: &str = "Nulis";
 pub const APPLICATION_ID: &str = "com.nulis.editor";
 const MAX_SCRIPT_MESSAGES: usize = 100;

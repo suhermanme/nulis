@@ -110,6 +110,15 @@ impl SettingsDocument {
                 ));
             }
         }
+        let check_at_startup = self
+            .values
+            .get("updates")
+            .and_then(|updates| updates.get("checkAtStartup"));
+        if check_at_startup.is_some_and(|value| !value.is_boolean()) {
+            return Err(SettingsError::Invalid(
+                "updates.checkAtStartup must be true or false".into(),
+            ));
+        }
         let associations = self
             .values
             .get("files")
@@ -750,6 +759,10 @@ mod settings_file_tests {
             (
                 json!({ "markdown": { "preview": { "remoteImages": true } } }),
                 "markdown.preview.remoteImages",
+            ),
+            (
+                json!({ "updates": { "checkAtStartup": "daily" } }),
+                "updates.checkAtStartup",
             ),
         ];
         for (values, reason) in cases {

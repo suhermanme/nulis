@@ -23,8 +23,19 @@ export async function reopenSessionDocuments(restored: WorkbenchSession): Promis
   const reopened: DocumentSummary[] = [];
   const resolved = new Map<string, string>();
   const references = [...new Set(restored.documents)];
+  // The core has documents open already when the window is drawn again after
+  // it failed. They are shown as they are, unsaved edits included.
+  const alreadyOpen = await executeCommand<DocumentSummary[]>({
+    id: "editor.summaries", context: { windowId: "main" }, arguments: {},
+  }).then((summaries) => Array.isArray(summaries) ? summaries : [], () => []);
   for (const reference of references) {
     if (reference.startsWith("recovery:")) {
+      const open = alreadyOpen.find((document) => documentReference(document) === reference);
+      if (open) {
+        reopened.push(open);
+        resolved.set(reference, open.documentId);
+        continue;
+      }
       // An untitled tab keeps its place until its checkpoint is restored or discarded.
       resolved.set(reference, `${PENDING_PREFIX}${reference.slice("recovery:".length)}`);
       continue;
@@ -48,6 +59,9 @@ export async function reopenSessionDocuments(restored: WorkbenchSession): Promis
     } catch {
       // One unavailable file does not prevent the remaining session from restoring.
     }
+  }
+  for (const open of alreadyOpen) {
+    if (!reopened.some((document) => document.documentId === open.documentId)) reopened.push(open);
   }
   const pathCount = references.filter((reference) => reference.startsWith("path:")).length;
   return { reopened, resolved, pathCount };

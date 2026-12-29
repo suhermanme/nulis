@@ -1,18 +1,33 @@
 //! Find and replace in a document, and Find in Files across a folder.
 
+use super::wide::MAX_SEARCHED_BYTES;
 use super::{
     encode_text, find_all, record_bookmark_edit, relocate_bookmarks, replace_range, summary,
-    validate_revision, DocumentId, DocumentManager, DocumentSummary, EditorError, FileSearchScope,
-    FindDirection, FindResult, ReplaceAllResult, Selection, TextEncoding, WorkspaceSearchMatch,
-    WorkspaceSearchResult, MAX_WORKSPACE_SEARCH_FILES, MAX_WORKSPACE_SEARCH_RESULTS,
+    validate_revision, DocumentId, DocumentManager, DocumentSummary, EditorError, FileEncoding,
+    FileSearchScope, FindDirection, FindResult, ReplaceAllResult, Selection, TextEncoding,
+    WorkspaceSearchMatch, WorkspaceSearchResult, MAX_WORKSPACE_SEARCH_FILES,
+    MAX_WORKSPACE_SEARCH_RESULTS,
 };
-use nulis_large_file::{FileSource, ReadAt};
+use nulis_large_file::{FileSource, MemorySource, ReadAt};
 use nulis_search::{
     expand_replacements, plan_replacements_each, search, validate_pattern, CancellationToken,
     SearchMatch, SearchMode, SearchOptions, MAX_PAGE_MATCHES,
 };
 use std::fs;
 use std::path::Path;
+
+/// A file as the editor would open it: UTF-16 is searched as UTF-8, so a
+/// match has the place it has in the open document.
+fn searchable_text(path: &Path) -> std::io::Result<Box<dyn ReadAt>> {
+    let file = FileSource::open(path)?;
+    if let Some(encoding) = FileEncoding::detect(&file)? {
+        let mut text = Vec::new();
+        if file.len() <= MAX_SEARCHED_BYTES && encoding.to_utf8(&file, &mut text)? {
+            return Ok(Box::new(MemorySource::new(text)));
+        }
+    }
+    Ok(Box::new(file))
+}
 
 impl DocumentManager {
     /// Replaces one search match, the way Replace All would: with regular
@@ -311,14 +326,15 @@ impl DocumentManager {
                 result.truncated = true;
                 break;
             }
-            let Ok(source) = FileSource::open(&path) else {
+            let Ok(source) = searchable_text(&path) else {
                 result.skipped_files += 1;
                 continue;
             };
+            let source = source.as_ref();
             result.files_scanned += 1;
             let remaining = max_results - result.matches.len();
             let page = search(
-                &source,
+                source,
                 pattern,
                 options,
                 0,
@@ -329,9 +345,9 @@ impl DocumentManager {
             let mut previous_line_start = None;
             let mut line_text = String::new();
             for found in page.matches {
-                let (line, line_start) = lines.advance(&source, found.range.start.0)?;
+                let (line, line_start) = lines.advance(source, found.range.start.0)?;
                 if previous_line_start != Some(line_start) {
-                    line_text = find_all::line_preview(&source, TextEncoding::Utf8, line_start)?.0;
+                    line_text = find_all::line_preview(source, TextEncoding::Utf8, line_start)?.0;
                     previous_line_start = Some(line_start);
                 }
                 result.matches.push(WorkspaceSearchMatch {
