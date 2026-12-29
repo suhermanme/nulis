@@ -2,14 +2,17 @@
 
 What is true of the repository now. The full history, from M00 to 0.5.2, is in [archive/WORK_STATE_HISTORY.md](archive/WORK_STATE_HISTORY.md); progress by milestone is in [IMPLEMENTATION_TRACKER.md](IMPLEMENTATION_TRACKER.md).
 
-## On branch `feat/0.9.0` (not released)
+## Nulis 0.9.0 (prepared, not tagged)
+
+Merged to `main` through pull request #61 (`31e9a3c`), all 14 checks passed. Since 0.8.1:
 
 - **Blank windows:** every window has an error boundary with **Reload Window**; the main window then picks up the documents the core still has open.
 - **Error log:** a local, bounded file of panics and uncaught errors, opened with **Help ▸ Show Error Log**.
 - **New versions:** **Help ▸ Check for Updates**, and an optional daily check at startup, off by default. Notice only; an updater would need signing.
 - **UTF-16 files** with a byte order mark open as text and are saved as UTF-16 (ADR-0028).
+- **Dependencies:** pdf-writer 0.16 and thiserror, and development dependencies.
 
-IPC protocol **53** (`DocumentSummary.fileEncoding`). The owner checked a local build of `b542260` by hand on macOS on 2026-12-29: UTF-16 files, Check for Updates and its setting, Show Error Log with nothing logged, and both splits all behaved as expected. Only automated tests cover **Reload Window**, an error log with entries, and the notice of a newer version, because none of them could be brought about by hand.
+IPC protocol **53** (`DocumentSummary.fileEncoding`). The owner checked a local build of `b542260` by hand on macOS on 2026-12-29: UTF-16 files, Check for Updates and its setting, Show Error Log with nothing logged, and both splits all behaved as expected. Only automated tests cover **Reload Window**, an error log with entries, and the notice of a newer version, because none of them could be brought about by hand. Release notes: [release-notes/v0.9.0.md](release-notes/v0.9.0.md).
 
 ## Nulis 0.8.1 (2026-12-29)
 
@@ -75,7 +78,7 @@ Tag `v0.5.2`: the integrated terminal (resizable panel, the editor's font, a cur
 
 ## Open
 
-- **Owner's checks:** the Windows and Linux checks in [PLATFORM_MATRIX.md](PLATFORM_MATRIX.md), including Tree in 0.7.0 and Freeze First Line and the fixes in 0.8.1, and the 0.8.1 fixes on macOS.
+- **Owner's checks:** the Windows and Linux checks in [PLATFORM_MATRIX.md](PLATFORM_MATRIX.md), including Tree in 0.7.0 and Freeze First Line and the fixes in 0.8.1, UTF-16 files in 0.9.0, and the 0.8.1 fixes on macOS.
 
 ## Verifying a change
 
