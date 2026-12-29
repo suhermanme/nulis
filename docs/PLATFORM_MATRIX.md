@@ -1,6 +1,6 @@
 # Platform test matrix
 
-What has been verified on each operating system, and how. Update it when a check is run by hand; keep entries to what was actually observed. Last updated 2026-12-29 for Nulis 0.8.1 (fixes, not yet checked by hand); the 0.8.0 entries are for Freeze First Line, Markdown opening in View, and the split fix; the 0.7.0 entries are for Tree view and that release build; the 0.5.4 entries are for secondary windows opening without the 1.5 s wait; the 0.5.3 entries are for the Markdown preview remote images and plan 6; the 0.5.2 entries are for the toolbar labels, window cleanup and integrated terminal; the M49 entries are from Nulis 0.5.1; the 0.5.0 entries below are dated 2026-10-24.
+What has been verified on each operating system, and how. Update it when a check is run by hand; keep entries to what was actually observed. Last updated 2026-12-29 for Nulis 0.9.0 (UTF-16 files, Check for Updates, Show Error Log); the 0.8.1 entries are for fixes, not yet checked by hand one by one; the 0.8.0 entries are for Freeze First Line, Markdown opening in View, and the split fix; the 0.7.0 entries are for Tree view and that release build; the 0.5.4 entries are for secondary windows opening without the 1.5 s wait; the 0.5.3 entries are for the Markdown preview remote images and plan 6; the 0.5.2 entries are for the toolbar labels, window cleanup and integrated terminal; the M49 entries are from Nulis 0.5.1; the 0.5.0 entries below are dated 2026-10-24.
 
 ## Automated (every push to `main` and every release tag)
 
@@ -68,6 +68,8 @@ Tests that guard platform differences: `contracts.test.ts` (the desktop and core
 | 0.7.0 release build: About shows 0.7.0, the Help window's links, Tree editing with Undo, Show in Hex | yes, by the user on the local 0.7.0 build (2026-12-26) | not yet | not yet |
 | 0.8.0: no blank window after Split Down; Freeze First Line in a CSV file; Markdown files opening in View | yes, by the user on local builds that still said 0.7.0 (2026-12-29; published in 0.8.1) | not yet | not yet |
 | 0.8.1: Finder tags kept on save; a file opened twice; fast hex input; an unusable plugin listed and uninstalled; other documents usable during a slow save | not yet | not yet | not yet |
+| 0.9.0: UTF-16 files opened, edited, saved, shown in Tree and found by Find in Files; Check for Updates and its setting; Show Error Log with nothing logged | yes, by the user on a local build of `b542260` that still said 0.8.1 (2026-12-29) | not yet | not yet |
+| 0.9.0: **Reload Window**, an error log with entries, the notice of a newer version | not yet (automated tests only) | not yet | not yet |
 | Screen readers (VoiceOver, NVDA, Orca) | not yet | not yet | not yet |
 
 The checks still to do by hand are listed in `RELEASE.md` under *Manual interaction checks*, and each milestone's handover in `docs/handover/` notes what it did not try by hand.
