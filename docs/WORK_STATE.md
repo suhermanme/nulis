@@ -2,9 +2,9 @@
 
 What is true of the repository now. The full history, from M00 to 0.5.2, is in [archive/WORK_STATE_HISTORY.md](archive/WORK_STATE_HISTORY.md); progress by milestone is in [IMPLEMENTATION_TRACKER.md](IMPLEMENTATION_TRACKER.md).
 
-## Nulis 0.9.0 (prepared, not tagged)
+## Nulis 0.9.0 (2026-12-29)
 
-Merged to `main` through pull request #61 (`31e9a3c`), all 14 checks passed. Since 0.8.1:
+Tag `v0.9.0` on `de817b1`, the merge of pull request #62 (`release/0.9.0`); the features came through #61. Since 0.8.1:
 
 - **Blank windows:** every window has an error boundary with **Reload Window**; the main window then picks up the documents the core still has open.
 - **Error log:** a local, bounded file of panics and uncaught errors, opened with **Help ▸ Show Error Log**.
@@ -12,7 +12,9 @@ Merged to `main` through pull request #61 (`31e9a3c`), all 14 checks passed. Sin
 - **UTF-16 files** with a byte order mark open as text and are saved as UTF-16 (ADR-0028).
 - **Dependencies:** pdf-writer 0.16 and thiserror, and development dependencies.
 
-IPC protocol **53** (`DocumentSummary.fileEncoding`). The owner checked a local build of `b542260` by hand on macOS on 2026-12-29: UTF-16 files, Check for Updates and its setting, Show Error Log with nothing logged, and both splits all behaved as expected. Only automated tests cover **Reload Window**, an error log with entries, and the notice of a newer version, because none of them could be brought about by hand. Release notes: [release-notes/v0.9.0.md](release-notes/v0.9.0.md).
+IPC protocol **53** (`DocumentSummary.fileEncoding`). The owner checked a local build of `b542260` by hand on macOS on 2026-12-29: UTF-16 files, Check for Updates and its setting, Show Error Log with nothing logged, and both splits all behaved as expected. Only automated tests cover **Reload Window**, an error log with entries, and the notice of a newer version, because none of them could be brought about by hand. The owner also exported a PDF with pdf-writer 0.16 and found it fine. Release notes: [release-notes/v0.9.0.md](release-notes/v0.9.0.md).
+
+All 14 checks passed on `df31a28`, the pull request's head; `de817b1` has the same files. Release run 52501753729 built, installed, started and published the universal `.dmg`, the Windows installer, the `.deb`, the `.rpm` and `SHA256SUMS.txt`. `Casks/nulis.rb` pins the published 0.9.0 `.dmg` (`da8aa216…`, checked against a fresh download); the online cask audit has not been run yet.
 
 ## Nulis 0.8.1 (2026-12-29)
 

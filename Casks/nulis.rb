@@ -1,6 +1,6 @@
 cask "nulis" do
-  version "0.8.1"
-  sha256 "d0aa00584c51226908ba604a39d607fd2d6bcaa0ea177dd7c12b6d80d4157606"
+  version "0.9.0"
+  sha256 "da8aa216287b986ab38ef52419ca60006808cd90e96eef593526e39b67962e9e"
 
   url "https://github.com/suhermanme/nulis/releases/download/v#{version}/Nulis_#{version}_universal.dmg"
   name "Nulis"
@@ -19,6 +19,7 @@ cask "nulis" do
   zap trash: [
     "~/Library/Application Support/com.nulis.editor",
     "~/Library/Caches/com.nulis.editor",
+    "~/Library/Logs/com.nulis.editor",
     "~/Library/Preferences/com.nulis.editor.plist",
     "~/Library/Saved Application State/com.nulis.editor.savedState",
     "~/Library/WebKit/com.nulis.editor",
