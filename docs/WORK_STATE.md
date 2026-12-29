@@ -2,9 +2,9 @@
 
 What is true of the repository now. The full history, from M00 to 0.5.2, is in [archive/WORK_STATE_HISTORY.md](archive/WORK_STATE_HISTORY.md); progress by milestone is in [IMPLEMENTATION_TRACKER.md](IMPLEMENTATION_TRACKER.md).
 
-## Nulis 0.8.1 (being prepared, 2026-12-29)
+## Nulis 0.8.1 (2026-12-29)
 
-Branch `release/0.8.1`, on top of `fix/0.8.1-data-safety` (pull request #56). It is published with everything in 0.8.0 below. Its own changes are fixes, the twelve problems left over from the audit done for 0.8.0:
+Tag `v0.8.1` on `c15e50e`, the merge of pull request #57 (`release/0.8.1`), which replaced #56. It is published with everything in 0.8.0 below. Its own changes are fixes, the twelve problems left over from the audit done for 0.8.0:
 
 - **Saving and editing:** extended attributes and hard links kept (a hard-linked file is rewritten in place, after its new content is synced beside it); one document per file; Save after the edits made before it; checkpoints during non-stop typing, and none left after undoing to the saved text; hex input in order; language server edits; no failed save for a folder that cannot be synced.
 - **Isolation:** unusable plugins are listed instead of failing every command; files are written without holding the lock on all documents (`editor/saving.rs`); terminal input has a thread per session; whole-word search reads whole characters between chunks.
@@ -12,7 +12,7 @@ Branch `release/0.8.1`, on top of `fix/0.8.1-data-safety` (pull request #56). It
 
 IPC protocol 52, unchanged. None of these fixes has been checked by hand yet. Release notes: [release-notes/v0.8.1.md](release-notes/v0.8.1.md).
 
-To fill in after the release: the tag's commit, the CI run and release run numbers, and the cask's `.dmg` hash.
+CI run 52405725975 on `4eece51`, the pull request's head, passed all 14 checks; `c15e50e` has the same files. Release run 52411481181 built, installed, started and published the universal `.dmg`, the Windows installer, the `.deb`, the `.rpm` and `SHA256SUMS.txt`. `Casks/nulis.rb` pins the published 0.8.1 `.dmg` (`d0aa0058…`, checked against a fresh download).
 
 ## Nulis 0.8.0 (not published)
 
@@ -66,7 +66,7 @@ Tag `v0.5.2`: the integrated terminal (resizable panel, the editor's font, a cur
 
 ## Open
 
-- **Owner's checks:** the Windows and Linux checks in [PLATFORM_MATRIX.md](PLATFORM_MATRIX.md), including Tree in 0.7.0 and Freeze First Line in 0.8.0. (The online cask audit of 0.7.0 from a local tap passed.)
+- **Owner's checks:** the Windows and Linux checks in [PLATFORM_MATRIX.md](PLATFORM_MATRIX.md), including Tree in 0.7.0 and Freeze First Line and the fixes in 0.8.1; the 0.8.1 fixes on macOS; and the online cask audit of 0.8.1. (The online cask audit of 0.7.0 from a local tap passed.)
 
 ## Verifying a change
 

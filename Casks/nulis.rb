@@ -1,6 +1,6 @@
 cask "nulis" do
-  version "0.7.0"
-  sha256 "be6cbb847aea4f0bf2a9b96b22a8dcfc3fdd99bde2de1e697212bfd14c53364a"
+  version "0.8.1"
+  sha256 "d0aa00584c51226908ba604a39d607fd2d6bcaa0ea177dd7c12b6d80d4157606"
 
   url "https://github.com/suhermanme/nulis/releases/download/v#{version}/Nulis_#{version}_universal.dmg"
   name "Nulis"
